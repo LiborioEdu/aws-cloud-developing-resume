@@ -1,0 +1,1265 @@
+<span class="anchor" id="ecommerce-modulo-3"></span>
+<section data-module-id="ecommerce-modulo-3">
+    <h1>3. SSR, SEO Técnico (JSON-LD), Core Web Vitals &amp; Testes com Jest (Trilha 3)</h1>
+
+    <div class="callout-dica">
+        <p><strong>Contexto Arquitetural da Fase 2 (Trilha 3):</strong> No Storefront Armazém Paraíba (<code>osf/workspace</code>), a Página de Produto (PDP) e a Home são renderizadas no servidor Node.js (SSR) antes de chegar ao navegador. Este módulo consolida as decisões arquiteturais oficiais do repositório: <strong>ADRs 007 e 011</strong> (resolução segura de origem e HTTPS atrás de proxy reverso), <strong>Especificação SEO JSON-LD</strong> (<code>src/core/common/utils/seo/specs/especificacao.md</code>), <strong>ADRs 001 a 005</strong> (otimização de LCP da imagem Hero), <strong>ADR 014</strong> (Lazy Mount com <code>IntersectionObserver</code> preservando SSR) e <strong>Spec-Driven Development (SDD)</strong> com snapshots reais em <code>samples/</code>.</p>
+    </div>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom3-mod3-1"></span>
+    <h2>1. Módulo 3.1 — Server-Side Rendering (SSR) e Hidratação no React/Node.js</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que uma SPA Puramente Client-Side (CSR) Destrói o Tráfego Orgânico e o Google Shopping?</strong></h4>
+    <h4>Em uma aplicação React puramente <strong>Client-Side Rendering (CSR)</strong>, o servidor HTTP responde a todas as rotas entregando apenas um <code>&lt;div id="root"&gt;&lt;/div&gt;</code> vazio. Para exibir o preço e a foto de uma Geladeira na PDP, o dispositivo do cliente (ou o crawler de busca) precisa:</h4>
+    <ol>
+        <li>Baixar o HTML vazio;</li>
+        <li>Baixar e parsear centenas de kilobytes do bundle JavaScript;</li>
+        <li>Executar o React e só então disparar chamadas <code>fetch()</code> para buscar o catálogo, preços e avaliações.</li>
+    </ol>
+
+    <h4>Em um e-commerce varejista de alto tráfego, o CSR puro causa dois impactos críticos de negócio:</h4>
+    <ul>
+        <li><strong>Reprovação no Google Merchant Center e Perda de Rich Snippets:</strong> Crawlers de verificação de preço do Google Shopping, robôs de preview social (WhatsApp, Instagram, OpenGraph) e bots de comparação de preço não aguardam cascatas assíncronas de JavaScript; eles leem o HTML bruto da resposta inicial.</li>
+        <li><strong>LCP (Largest Contentful Paint) Elevado em Redes Móveis 4G:</strong> O navegador só descobre qual é a URL da imagem principal do produto depois que o JavaScript inteiro termina de carregar.</li>
+    </ul>
+
+    <h4><strong>O Ciclo de Vida do SSR + Hidratação no React 18 (<code>src/core/app/specs/</code>):</strong></h4>
+    <h4>No servidor Node.js do OSF, o ciclo de renderização ocorre em <strong>3 fases coordenadas</strong>:</h4>
+    <ol>
+        <li><strong>Data Fetching e Store Isolada por Request (Node.js):</strong> Ao receber <code>GET /geladeira-brastemp-375l/p/prod101</code>, o Node.js executa os <em>fetchers</em> de catálogo, preço e avaliações no back-end, instancia uma <strong>nova Store Redux exclusiva para aquela requisição</strong> e popula o estado inicial.</li>
+        <li><strong>Renderização HTML + Serialização Segura (<code>renderToString</code>):</strong> O servidor gera a string HTML dos componentes React, injeta no <code>&lt;head&gt;</code> as tags <code>&lt;link rel="canonical"&gt;</code>, <code>&lt;link rel="preload" as="image"&gt;</code> e <code>&lt;script type="application/ld+json"&gt;</code>, e serializa o estado da Store em <code>window.__INITIAL_STATE__</code>.</li>
+        <li><strong>Hidratação no Browser (<code>hydrateRoot</code>):</strong> O navegador pinta o HTML imediatamente na tela. Quando o bundle JS carrega, <code>hydrateRoot(container, &lt;App /&gt;)</code> reconstrói a árvore virtual em memória a partir de <code>window.__INITIAL_STATE__</code> e <strong>anexa os event listeners aos nós DOM já existentes</strong>, sem recriar o HTML — <em>desde que o primeiro render do cliente produza exatamente a mesma árvore HTML que o servidor gerou</em>.</li>
+    </ol>
+
+    <h4><strong>O Problema Real de Infraestrutura: Terminação TLS e Proxy Reverso (ADR 007 e ADR 011):</strong></h4>
+    <h4>Em produção, o container Node.js do SSR não fica exposto diretamente na porta 443 da internet; ele roda em HTTP na porta interna (<code>3000</code> ou <code>8080</code>) atrás de camadas de <strong>Proxy Reverso / Load Balancer</strong> (Cloudflare, Akamai, AWS ALB ou NGINX) que fazem a <strong>terminação SSL/TLS</strong>.</h4>
+    <ul>
+        <li>Quando o cliente acessa <code>https://www.armazemparaiba.com.br/produto/prod101</code>, o Load Balancer descriptografa o HTTPS e repassa a requisição em HTTP plano para o Node.js, adicionando os cabeçalhos <code>X-Forwarded-Proto: https</code> e <code>X-Forwarded-Host: www.armazemparaiba.com.br</code>.</li>
+        <li>Se o servidor SSR ler <code>req.protocol</code> ingenuamente, ele enxergará <code>'http'</code> e gerará <code>&lt;link rel="canonical" href="http://..."&gt;</code>, imagens <code>http://</code> (bloqueadas pelo navegador por <strong>Mixed Content</strong>) e URLs erradas no JSON-LD!</li>
+        <li>Os <strong>ADRs 007 e 011</strong> determinam a resolução segura da origem pública: inspecionar <code>X-Forwarded-Proto</code> e validar <code>X-Forwarded-Host</code> contra uma <strong>allowlist estrita de domínios da loja</strong> (prevenindo ataques de <em>Host Header Injection</em> e <em>Cache Poisoning</em>).</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Resolução Segura de Origem (ADRs 007/011), Serialização Anti-XSS, Handler SSR e Hidratação React 18</strong></h4>
+    <pre><code>// 1. ecommerce-lab/storefront/src/core/app/ssr/resolveOrigin.js
+
+/**
+ * Implementação oficial dos ADRs 007 e 011:
+ * Resolve o protocolo HTTPS e o host público atrás de Proxy Reverso / Load Balancer,
+ * validando o Host contra uma allowlist para impedir Host Header Injection.
+ */
+const DEFAULT_PRODUCTION_HOST = 'www.armazemparaiba.com.br';
+const ALLOWED_PUBLIC_HOSTS = new Set([
+  'www.armazemparaiba.com.br',
+  'm.armazemparaiba.com.br',
+  'homolog.armazemparaiba.com.br',
+  'localhost:3000',
+  '127.0.0.1:3000',
+]);
+
+export function resolveSafePublicOrigin(req) {
+  const rawHostHeader = req?.headers?.['x-forwarded-host'] || req?.headers?.host || '';
+  // Em cadeias com múltiplos proxies (CDN -&gt; ALB -&gt; NGINX), pega o primeiro host da lista
+  const candidateHost = String(rawHostHeader).split(',')[0].trim().toLowerCase();
+
+  const safeHost = ALLOWED_PUBLIC_HOSTS.has(candidateHost)
+    ? candidateHost
+    : DEFAULT_PRODUCTION_HOST;
+
+  const isLocalhost = safeHost.startsWith('localhost') || safeHost.startsWith('127.0.0.1');
+  const rawProtoHeader = String(req?.headers?.['x-forwarded-proto'] || req?.protocol || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+
+  // Força HTTPS em qualquer domínio público ou quando X-Forwarded-Proto indicar https
+  const safeProtocol = rawProtoHeader === 'https' || !isLocalhost ? 'https' : 'http';
+
+  return {
+    protocol: safeProtocol,
+    host: safeHost,
+    origin: `${safeProtocol}://${safeHost}`,
+  };
+}</code></pre>
+
+    <pre><code>// 2. ecommerce-lab/storefront/src/core/app/ssr/serializeState.js
+
+/**
+ * Serializa o estado da Store Redux para injeção dentro de &lt;script&gt; no HTML do SSR.
+ * CRÍTICO DE SEGURANÇA: Um JSON.stringify(state) puro permite Stored XSS caso uma
+ * resenha de cliente ou título de produto contenha a string "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;".
+ * O escape Unicode de &lt;, &gt;, &amp;, U+2028 e U+2029 neutraliza 100% da quebra de tag &lt;script&gt;.
+ */
+const UNSAFE_HTML_CHARS = /[&lt;&gt;&amp;\u2028\u2029]/g;
+const UNICODE_ESCAPE_MAP = {
+  '&lt;': '\\u003c',
+  '&gt;': '\\u003e',
+  '&amp;': '\\u0026',
+  '\u2028': '\\u2028',
+  '\u2029': '\\u2029',
+};
+
+export function serializeStateForSsrScript(state) {
+  return JSON.stringify(state).replace(
+    UNSAFE_HTML_CHARS,
+    (match) =&gt; UNICODE_ESCAPE_MAP[match]
+  );
+}
+
+export function escapeHtmlAttr(value = '') {
+  return String(value)
+    .replace(/&amp;/g, '&amp;amp;')
+    .replace(/&lt;/g, '&amp;lt;')
+    .replace(/&gt;/g, '&amp;gt;')
+    .replace(/"/g, '&amp;quot;');
+}</code></pre>
+
+    <pre><code>// 3. ecommerce-lab/storefront/src/core/app/ssr/pdpSsrHandler.jsx
+import React from 'react';
+import { renderToString } from 'react-dom/server';
+import { Provider } from 'react-redux';
+import { resolveSafePublicOrigin } from './resolveOrigin';
+import { serializeStateForSsrScript, escapeHtmlAttr } from './serializeState';
+import { buildPdpJsonLd, serializeJsonLdForScript } from '../../common/utils/seo/buildPdpJsonLd';
+
+/**
+ * Handler SSR da Página de Produto (Node.js / Express)
+ */
+export async function renderPdpPageSsr(req, res, { createStoreForRequest, fetchPdpCatalogData, PdpRootComponent }) {
+  const { origin } = resolveSafePublicOrigin(req);
+  const { productId } = req.params;
+
+  // 1. Busca os dados do produto no back-end e cria uma Store ISOLADA para esta requisição
+  const initialCatalogData = await fetchPdpCatalogData(productId, origin);
+  const serverStore = createStoreForRequest(initialCatalogData);
+  const state = serverStore.getState();
+
+  // 2. Renderiza a árvore React de forma síncrona com o estado já populado
+  const appMarkup = renderToString(
+    &lt;Provider store={serverStore}&gt;
+      &lt;PdpRootComponent origin={origin} /&gt;
+    &lt;/Provider&gt;
+  );
+
+  // 3. Monta metadados canônicos, Preload da imagem Hero (LCP) e Grafo JSON-LD
+  const product = state.product;
+  const canonicalUrl = `${origin}${product?.route || `/produto/${productId}`}`;
+  const rawHeroImg = product?.fullImageURLs?.[0] || null;
+  const heroImageUrl = rawHeroImg
+    ? rawHeroImg.startsWith('http')
+      ? rawHeroImg
+      : `${origin}${rawHeroImg}`
+    : null;
+
+  const jsonLdGraph = buildPdpJsonLd(state, origin);
+  const safeInitialState = serializeStateForSsrScript(state);
+
+  const htmlDocument = `&lt;!DOCTYPE html&gt;
+&lt;html lang="pt-BR"&gt;
+&lt;head&gt;
+  &lt;meta charset="utf-8" /&gt;
+  &lt;meta name="viewport" content="width=device-width, initial-scale=1" /&gt;
+  &lt;title&gt;${escapeHtmlAttr(product?.displayName || 'Armazém Paraíba')}&lt;/title&gt;
+  &lt;link rel="canonical" href="${escapeHtmlAttr(canonicalUrl)}" /&gt;
+  ${
+    heroImageUrl
+      ? `&lt;link rel="preload" as="image" href="${escapeHtmlAttr(heroImageUrl)}" fetchpriority="high" /&gt;`
+      : ''
+  }
+  ${
+    jsonLdGraph
+      ? `&lt;script type="application/ld+json"&gt;${serializeJsonLdForScript(jsonLdGraph)}&lt;/script&gt;`
+      : ''
+  }
+&lt;/head&gt;
+&lt;body&gt;
+  &lt;div id="root"&gt;${appMarkup}&lt;/div&gt;
+  &lt;script&gt;window.__INITIAL_STATE__ = ${safeInitialState};&lt;/script&gt;
+  &lt;script src="/static/js/storefront-client.js" defer&gt;&lt;/script&gt;
+&lt;/body&gt;
+&lt;/html&gt;`;
+
+  res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(htmlDocument);
+}</code></pre>
+
+    <pre><code>// 4. ecommerce-lab/storefront/src/client/entryClient.jsx (Hidratação no Browser)
+import React from 'react';
+import { hydrateRoot } from 'react-dom/client';
+import { Provider } from 'react-redux';
+import { createStoreForRequest } from '../state/createStore';
+import { PdpRootComponent } from '../plugins/components/pdp/PdpRootComponent';
+
+// Recupera o estado injetado pelo servidor Node.js e limpa a referência global
+const preloadedState = window.__INITIAL_STATE__ || {};
+delete window.__INITIAL_STATE__;
+
+const clientStore = createStoreForRequest(preloadedState);
+const rootElement = document.getElementById('root');
+
+// hydrateRoot anexa eventos ao HTML existente sem recriar os nós DOM
+hydrateRoot(
+  rootElement,
+  &lt;Provider store={clientStore}&gt;
+    &lt;PdpRootComponent origin={window.location.origin} /&gt;
+  &lt;/Provider&gt;
+);</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 3.1:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Store Redux Singleton no Servidor Node.js (Vazamento de Sessão Entre Clientes):</strong> No browser, cada aba pertence a um único usuário. No servidor Node.js, um único processo atende milhares de clientes simultaneamente. Se a Store for instanciada no topo do arquivo (fora da função do request), o Cliente B poderá receber o HTML renderizado com o CEP, o token OTP ou os dados pessoais do Cliente A!</li>
+            <li><strong>Pitfall 2 — Hydration Mismatch (React Error #418 / #425) por leitura direta de <code>window</code> ou <code>localStorage</code> no Render:</strong> Escrever <code>const cep = typeof window !== 'undefined' ? localStorage.getItem('cep') : ''</code> no corpo do componente faz o servidor renderizar vazio e o browser renderizar o CEP salvo no 1º render. O React detecta a divergência de árvore e joga fora o DOM do SSR. Para dados exclusivos do browser, inicialize o estado idêntico ao servidor e sincronize dentro do <code>useEffect</code> (que só roda no cliente após a hidratação).</li>
+            <li><strong>Pitfall 3 — XSS via <code>JSON.stringify(state)</code> sem escape de <code>&lt;/script&gt;</code>:</strong> O parser HTML do navegador não entende sintaxe JavaScript; ao encontrar a sequência literal <code>&lt;/script&gt;</code> dentro de uma string JSON (por exemplo, no comentário de uma avaliação maliciosa), ele encerra o bloco de script imediatamente e executa o restante como código arbitrário na página.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Ambiente Node.js (SSR) vs. Ambiente Browser (CSR / Hidratação)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Dimensão Arquitetural</th>
+                <th>Servidor Node.js (Fase SSR)</th>
+                <th>Navegador do Cliente (Fase CSR / Hidratação)</th>
+                <th>Regra de Compatibilidade Universal (Isomórfica)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Escopo de Memória</strong></td>
+                <td>Compartilhado por milhares de requisições concorrentes</td>
+                <td>Isolado para um único usuário por aba</td>
+                <td>Nunca guardar estado de requisição em variáveis globais de módulo</td>
+            </tr>
+            <tr>
+                <td><strong>APIs de DOM (<code>window</code>, <code>document</code>, <code>localStorage</code>)</strong></td>
+                <td><strong>Não existem</strong> (<code>ReferenceError: window is not defined</code>)</td>
+                <td>Disponíveis nativamente</td>
+                <td>Acessar APIs do browser apenas dentro de <code>useEffect</code> ou Event Handlers</td>
+            </tr>
+            <tr>
+                <td><strong>Ciclo de Vida de Hooks</strong></td>
+                <td>Executa <code>useState</code> e <code>useMemo</code>; <strong>NÃO executa <code>useEffect</code></strong></td>
+                <td>Executa render inicial de hidratação e depois dispara todos os <code>useEffect</code></td>
+                <td>O 1º render do componente nunca pode depender de efeito colateral para bater com o HTML do SSR</td>
+            </tr>
+            <tr>
+                <td><strong>Resolução de Protocolo e Origem</strong></td>
+                <td>Conexão interna chega em <code>http://</code> atrás do Load Balancer</td>
+                <td><code>window.location.origin</code> já reflete <code>https://...</code></td>
+                <td>Usar <code>resolveSafePublicOrigin(req)</code> validando <code>X-Forwarded-Proto</code> e <em>allowlist</em> (<strong>ADRs 007/011</strong>)</td>
+            </tr>
+            <tr>
+                <td><strong>Formatação de Moeda / Datas</strong></td>
+                <td>Container Linux pode estar em locale <code>en-US</code> / timezone <code>UTC</code></td>
+                <td>Segue o sistema operacional do cliente (<code>pt-BR</code> / <code>America/Sao_Paulo</code>)</td>
+                <td>Explicitar sempre <code>Intl.NumberFormat('pt-BR', { currency: 'BRL' })</code> e <code>timeZone: 'America/Sao_Paulo'</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/core/app/ssr/</code> (<code>resolveOrigin.js</code>, <code>serializeState.js</code>, <code>pdpSsrHandler.jsx</code>) e <code>src/client/entryClient.jsx</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar <code>resolveSafePublicOrigin</code> seguindo os <strong>ADRs 007 e 011</strong> e <code>serializeStateForSsrScript</code> com proteção contra XSS.</li>
+                <li>Implementar o servidor SSR em Node.js que cria uma Store por requisição, renderiza a PDP com <code>renderToString</code> e hidrata no cliente com <code>hydrateRoot</code> sem <em>Hydration Mismatch</em>.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom3-mod3-2"></span>
+    <h2>2. Módulo 3.2 — SEO Técnico e Dados Estruturados Schema.org / JSON-LD</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Como o Googlebot e o Google Merchant Center Enxergam uma Página de Produto:</strong></h4>
+    <h4>Quando o Google indexa uma PDP do Armazém Paraíba, ele busca no <code>&lt;head&gt;</code> um bloco <code>&lt;script type="application/ld+json"&gt;</code> estruturado segundo o vocabulário <strong>Schema.org</strong>. É esse grafo JSON-LD que habilita os <strong>Rich Snippets de Produto</strong> na busca orgânica (exibindo preço, faixa de preço de variantes, selo <em>"Em estoque"</em>, estrelas de avaliação <code>4.8 ★ (127)</code> e a trilha de categorias <em>Eletroportáteis &gt; Cozinha &gt; Fritadeiras</em>) e valida automaticamente as ofertas do <strong>Google Shopping / Merchant Center</strong>.</h4>
+
+    <h4><strong>Qual é o problema real de e-commerce que derruba os Rich Snippets de uma loja?</strong></h4>
+    <ol>
+        <li><strong>Quebra de Paridade entre HTML Visível e JSON-LD:</strong> Se a PDP renderiza na tela o preço promocional <code>R$ 2.899,00</code>, mas o JSON-LD emite o preço de tabela <code>3299.00</code> (ou emite <code>InStock</code> quando todos os SKUs estão esgotados), o Google aplica penalidade manual/automática por <em>Structured Data Mismatch</em> e suspende a exibição de preços da loja nos resultados de busca.</li>
+        <li><strong>Modelagem Errada de Variantes (<code>Offer</code> vs. <code>AggregateOffer</code>):</strong> Um produto com SKU único (ex.: Smart TV Bivolt) tem um único preço; já uma Geladeira onde a variante <code>110V</code> custa <code>R$ 3.199,00</code> e a variante <code>220V</code> custa <code>R$ 2.999,00</code> possui uma faixa de preços. Emitir apenas um <code>Offer</code> arbitrário oculta a variante mais barata ou diverge do SKU selecionado.</li>
+        <li><strong>Emissão Inválida de <code>AggregateRating</code> com Zero Avaliações:</strong> Emitir <code>"aggregateRating": { "ratingValue": "0", "reviewCount": 0 }</code> em produtos recém-cadastrados gera erro crítico no Google Search Console (<em>"Valor de reviewCount deve ser positivo"</em>).</li>
+    </ol>
+
+    <h4><strong>As Regras Oficiais da Especificação (<code>src/core/common/utils/seo/specs/especificacao.md</code>):</strong></h4>
+    <h4>O módulo gerador de JSON-LD do repositório segue um contrato determinístico:</h4>
+    <ul>
+        <li><strong>Grafo Conectado (<code>@context: "https://schema.org"</code>, <code>@graph</code>):</strong> Emite os nós <code>WebPage</code>, <code>Product</code> e <code>BreadcrumbList</code> (quando houver categorias) interligados por identificadores <code>@id</code> (<code>${canonicalUrl}#product</code>, <code>${canonicalUrl}#breadcrumb</code>).</li>
+        <li><strong>Decisão <code>Offer</code> vs. <code>AggregateOffer</code>:</strong>
+            <ul>
+                <li>Se houver <strong>1 único SKU</strong> (ou múltiplos SKUs com <strong>exatamente o mesmo preço efetivo</strong>), emite <code>"@type": "Offer"</code> com <code>price</code> formatado com duas casas decimais e ponto (<code>"2399.90"</code>).</li>
+                <li>Se houver <strong>múltiplos SKUs com preços efetivos distintos</strong>, emite <code>"@type": "AggregateOffer"</code> com <code>lowPrice</code>, <code>highPrice</code>, <code>offerCount</code> e o array <code>offers</code> detalhando cada SKU.</li>
+            </ul>
+        </li>
+        <li><strong>Fallback Resiliente de Moeda e Estoque:</strong> Se <code>currencyCode</code> estiver ausente ou nulo no estado da store, assume <strong><code>"BRL"</code></strong>. Se ao menos um SKU estiver disponível, a disponibilidade geral é <code>https://schema.org/InStock</code>; se todos estiverem esgotados, emite <code>https://schema.org/OutOfStock</code>.</li>
+        <li><strong>Guarda Estrita de <code>AggregateRating</code>:</strong> Só anexa o nó <code>aggregateRating</code> se <code>reviewCount &gt; 0</code> e <code>1 &lt;= ratingValue &lt;= 5</code>.</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Builder Puro e Determinístico <code>buildPdpJsonLd.js</code></strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/core/common/utils/seo/buildPdpJsonLd.js
+
+const DEFAULT_CURRENCY = 'BRL';
+const SCHEMA_IN_STOCK = 'https://schema.org/InStock';
+const SCHEMA_OUT_OF_STOCK = 'https://schema.org/OutOfStock';
+const SCHEMA_NEW_CONDITION = 'https://schema.org/NewCondition';
+
+/**
+ * Normaliza entradas numéricas ou strings monetárias para Number finito &gt;= 0
+ */
+function parsePriceValue(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const parsed = typeof raw === 'number' ? raw : Number(String(raw).replace(',', '.'));
+  return Number.isFinite(parsed) &amp;&amp; parsed &gt;= 0 ? parsed : null;
+}
+
+/**
+ * Obtém o preço efetivo do SKU garantindo paridade com a regra visual da PDP (salePrice ?? listPrice)
+ */
+function resolveSkuEffectivePrice(sku, parentProduct) {
+  const skuSale = parsePriceValue(sku?.salePrice);
+  const skuList = parsePriceValue(sku?.listPrice);
+  if (skuSale !== null &amp;&amp; skuSale &gt; 0) return skuSale;
+  if (skuList !== null &amp;&amp; skuList &gt; 0) return skuList;
+
+  const prodSale = parsePriceValue(parentProduct?.salePrice);
+  const prodList = parsePriceValue(parentProduct?.listPrice);
+  if (prodSale !== null &amp;&amp; prodSale &gt; 0) return prodSale;
+  if (prodList !== null &amp;&amp; prodList &gt; 0) return prodList;
+  return 0;
+}
+
+/**
+ * Avalia disponibilidade de estoque do SKU suportando os formatos do catálogo OSF
+ */
+function checkSkuInStock(sku) {
+  if (!sku) return false;
+  if (typeof sku.inStock === 'boolean') {
+    return sku.inStock &amp;&amp; (sku.stockLevel === undefined || Number(sku.stockLevel) &gt; 0);
+  }
+  if (typeof sku.quantity === 'number') {
+    return sku.quantity &gt; 0;
+  }
+  if (typeof sku.stockStatus === 'string') {
+    return sku.stockStatus.toUpperCase() === 'IN_STOCK';
+  }
+  return false;
+}
+
+/**
+ * Constrói o nó BreadcrumbList ordenado (position: 1..N) a partir da árvore de categorias
+ */
+export function buildBreadcrumbListNode(categories = [], cleanOrigin, canonicalUrl) {
+  if (!Array.isArray(categories) || categories.length === 0) return null;
+
+  const itemListElement = categories
+    .filter((cat) =&gt; cat &amp;&amp; (cat.displayName || cat.name))
+    .map((cat, idx) =&gt; {
+      const route = cat.route || `/categoria/${cat.id || idx + 1}`;
+      const absoluteItemUrl = route.startsWith('http') ? route : `${cleanOrigin}${route}`;
+      return {
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: cat.displayName || cat.name,
+        item: absoluteItemUrl,
+      };
+    });
+
+  if (itemListElement.length === 0) return null;
+
+  return {
+    '@type': 'BreadcrumbList',
+    '@id': `${canonicalUrl}#breadcrumb`,
+    itemListElement,
+  };
+}
+
+/**
+ * Gerador puro de grafo JSON-LD da PDP conforme src/core/common/utils/seo/specs/especificacao.md
+ */
+export function buildPdpJsonLd(state, origin = 'https://www.armazemparaiba.com.br') {
+  const product = state?.product || state?.catalogRepository?.activeProduct;
+  if (!product || !product.id) return null;
+
+  const cleanOrigin = String(origin).replace(/\/+$/, '');
+  const rawRoute = product.route || `/produto/${product.id}`;
+  const canonicalUrl = rawRoute.startsWith('http') ? rawRoute : `${cleanOrigin}${rawRoute}`;
+
+  // Fallback obrigatório para 'BRL' caso currencyCode seja nulo/vazio (Cenário 3 de samples/)
+  const currency =
+    typeof product.currencyCode === 'string' &amp;&amp; product.currencyCode.trim()
+      ? product.currencyCode.trim().toUpperCase()
+      : DEFAULT_CURRENCY;
+
+  const rawSkus =
+    Array.isArray(product.childSKUs) &amp;&amp; product.childSKUs.length &gt; 0
+      ? product.childSKUs
+      : [
+          {
+            repositoryId: product.skuId || product.id,
+            salePrice: product.salePrice,
+            listPrice: product.listPrice,
+            inStock: product.inStock,
+            quantity: product.quantity,
+          },
+        ];
+
+  const normalizedSkus = rawSkus.map((sku, index) =&gt; {
+    const price = resolveSkuEffectivePrice(sku, product);
+    const inStock = checkSkuInStock(sku);
+    return {
+      skuId: sku.repositoryId || sku.id || `${product.id}-sku-${index + 1}`,
+      price,
+      priceFormatted: price.toFixed(2),
+      inStock,
+      availabilityUrl: inStock ? SCHEMA_IN_STOCK : SCHEMA_OUT_OF_STOCK,
+    };
+  });
+
+  const positivePrices = normalizedSkus.map((s) =&gt; s.price).filter((p) =&gt; p &gt; 0);
+  const uniqueFormattedPrices = [...new Set(positivePrices.map((p) =&gt; p.toFixed(2)))];
+  const anyAvailable = normalizedSkus.some((s) =&gt; s.inStock);
+  const overallAvailability = anyAvailable ? SCHEMA_IN_STOCK : SCHEMA_OUT_OF_STOCK;
+
+  let offersNode;
+
+  // Se houver múltiplos SKUs com preços distintos -&gt; AggregateOffer
+  if (normalizedSkus.length &gt; 1 &amp;&amp; uniqueFormattedPrices.length &gt; 1) {
+    const lowPrice = Math.min(...positivePrices).toFixed(2);
+    const highPrice = Math.max(...positivePrices).toFixed(2);
+
+    offersNode = {
+      '@type': 'AggregateOffer',
+      priceCurrency: currency,
+      lowPrice,
+      highPrice,
+      offerCount: normalizedSkus.length,
+      availability: overallAvailability,
+      url: canonicalUrl,
+      offers: normalizedSkus.map((s) =&gt; ({
+        '@type': 'Offer',
+        sku: s.skuId,
+        priceCurrency: currency,
+        price: s.priceFormatted,
+        availability: s.availabilityUrl,
+        itemCondition: SCHEMA_NEW_CONDITION,
+        url: canonicalUrl,
+      })),
+    };
+  } else {
+    // SKU único ou múltiplos SKUs com mesmo preço -&gt; Offer simples
+    const singlePrice = (positivePrices[0] ?? 0).toFixed(2);
+    offersNode = {
+      '@type': 'Offer',
+      sku: normalizedSkus[0].skuId,
+      priceCurrency: currency,
+      price: singlePrice,
+      availability: overallAvailability,
+      itemCondition: SCHEMA_NEW_CONDITION,
+      url: canonicalUrl,
+    };
+  }
+
+  const absoluteImages = (product.fullImageURLs || product.images || [])
+    .filter(Boolean)
+    .map((img) =&gt; (img.startsWith('http') ? img : `${cleanOrigin}${img}`));
+
+  const productNode = {
+    '@type': 'Product',
+    '@id': `${canonicalUrl}#product`,
+    name: product.displayName || product.name,
+    sku: normalizedSkus[0].skuId,
+    mpn: product.mpn || normalizedSkus[0].skuId,
+    description: product.description || product.longDescription || product.displayName,
+    ...(absoluteImages.length &gt; 0 ? { image: absoluteImages } : {}),
+    brand: {
+      '@type': 'Brand',
+      name:
+        typeof product.brand === 'object'
+          ? product.brand?.name || 'Armazém Paraíba'
+          : product.brand || 'Armazém Paraíba',
+    },
+    offers: offersNode,
+  };
+
+  // Guarda estrita de AggregateRating: só emite quando reviewCount &gt; 0 e ratingValue entre 1 e 5
+  const reviewCount = Number(product.reviews?.totalCount ?? product.reviewCount ?? 0);
+  const ratingValue = Number(product.reviews?.averageRating ?? product.ratingValue ?? 0);
+
+  if (Number.isFinite(reviewCount) &amp;&amp; reviewCount &gt; 0 &amp;&amp; ratingValue &gt;= 1 &amp;&amp; ratingValue &lt;= 5) {
+    productNode.aggregateRating = {
+      '@type': 'AggregateRating',
+      ratingValue: ratingValue.toFixed(1),
+      reviewCount: Math.trunc(reviewCount),
+      bestRating: '5',
+      worstRating: '1',
+    };
+  }
+
+  const breadcrumbNode = buildBreadcrumbListNode(
+    product.categories || product.parentCategories || [],
+    cleanOrigin,
+    canonicalUrl
+  );
+
+  const webPageNode = {
+    '@type': 'WebPage',
+    '@id': `${canonicalUrl}#webpage`,
+    url: canonicalUrl,
+    name: productNode.name,
+    mainEntity: { '@id': `${canonicalUrl}#product` },
+    ...(breadcrumbNode ? { breadcrumb: { '@id': `${canonicalUrl}#breadcrumb` } } : {}),
+  };
+
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      webPageNode,
+      productNode,
+      ...(breadcrumbNode ? [breadcrumbNode] : []),
+    ],
+  };
+}
+
+export function serializeJsonLdForScript(jsonLdGraph) {
+  return JSON.stringify(jsonLdGraph)
+    .replace(/&lt;/g, '\\u003c')
+    .replace(/&gt;/g, '\\u003e')
+    .replace(/&amp;/g, '\\u0026');
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 3.2:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Emitir <code>price: "R$ 2.399,90"</code> com símbolo monetário e vírgula dentro do JSON-LD:</strong> O validador do Schema.org e o Google Merchant Center exigem string numérica no formato IEEE/ISO com ponto decimal (<code>"2399.90"</code>) e código de moeda ISO 4217 separado em <code>"priceCurrency": "BRL"</code>. Strings com <code>R$</code> ou separador de milhar invalidam a oferta!</li>
+            <li><strong>Pitfall 2 — Emitir <code>AggregateRating</code> quando <code>reviewCount === 0</code>:</strong> Muitos sistemas inicializam <code>reviews: { averageRating: 0, totalCount: 0 }</code> no banco. Se o builder não filtrar <code>reviewCount &gt; 0</code>, o Google Search Console reporta erro fatal de estruturação em todas as páginas de produtos novos.</li>
+            <li><strong>Pitfall 3 — Deixar URLs relativas (<code>"/file/v1/products/tv.jpg"</code>) nos campos <code>image</code>, <code>url</code> ou <code>item</code> da <code>BreadcrumbList</code>:</strong> Todo campo do tipo URL no JSON-LD deve ser resolvido com a origem pública absoluta (<code>https://www.armazemparaiba.com.br/...</code>).</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Tipos de Estruturas Schema.org Emitidas no SSR da PDP</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Entidade Schema.org</th>
+                <th>Condição de Emissão no <code>buildPdpJsonLd</code></th>
+                <th>Campos Obrigatórios Validados pelo Google</th>
+                <th>O que Acontece se Houver Violação</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>Product</code></strong></td>
+                <td>Sempre que <code>state.product.id</code> existir</td>
+                <td><code>@id</code>, <code>name</code>, <code>sku</code>, <code>image</code> (URL absoluta), <code>brand</code>, <code>offers</code></td>
+                <td>Página perde elegibilidade completa para Rich Snippets de Produto</td>
+            </tr>
+            <tr>
+                <td><strong><code>Offer</code></strong></td>
+                <td>1 único SKU <strong>ou</strong> múltiplos SKUs todos com o mesmo preço efetivo</td>
+                <td><code>priceCurrency</code> (<code>"BRL"</code>), <code>price</code> (<code>"2399.90"</code>), <code>availability</code>, <code>url</code></td>
+                <td>Divergência de preço suspende o item no Google Merchant Center</td>
+            </tr>
+            <tr>
+                <td><strong><code>AggregateOffer</code></strong></td>
+                <td>2 ou mais SKUs com <strong>preços efetivos distintos</strong> (ex.: 110V vs. 220V)</td>
+                <td><code>priceCurrency</code>, <code>lowPrice</code>, <code>highPrice</code>, <code>offerCount</code>, <code>availability</code></td>
+                <td>Sem <code>AggregateOffer</code>, o Google acusa conflito entre o preço de uma variante e outra</td>
+            </tr>
+            <tr>
+                <td><strong><code>AggregateRating</code></strong></td>
+                <td><strong>Somente</strong> quando <code>reviewCount &gt; 0</code> e <code>1 &lt;= ratingValue &lt;= 5</code></td>
+                <td><code>ratingValue</code> (<code>"4.8"</code>), <code>reviewCount</code> (inteiro positivo), <code>bestRating</code>, <code>worstRating</code></td>
+                <td>Se emitido com <code>reviewCount: 0</code>, gera erro crítico no Search Console</td>
+            </tr>
+            <tr>
+                <td><strong><code>BreadcrumbList</code></strong></td>
+                <td>Somente quando <code>product.categories.length &gt; 0</code></td>
+                <td><code>itemListElement</code> com objetos <code>ListItem</code> (<code>position: 1..N</code>, <code>name</code>, <code>item</code> absoluto)</td>
+                <td>Posição fora de ordem ou URL relativa invalida a trilha de navegação na SERP</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/core/common/utils/seo/buildPdpJsonLd.js</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar o módulo puro <code>buildPdpJsonLd</code> e <code>serializeJsonLdForScript</code> atendendo a todos os requisitos de <code>src/core/common/utils/seo/specs/especificacao.md</code>.</li>
+                <li>Integrar o gerador no <code>&lt;head&gt;</code> do handler SSR (<code>pdpSsrHandler.jsx</code>) garantindo paridade total entre o preço/estoque renderizados no HTML e os valores emitidos no JSON-LD.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom3-mod3-3"></span>
+    <h2>3. Módulo 3.3 — Core Web Vitals (LCP, CLS, INP) e Otimização de DOM</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>As 3 Métricas Reais de Experiência do Usuário do Google (CrUX) na PDP:</strong></h4>
+    <h4>O Google mede o desempenho real da loja nos celulares dos clientes (Chrome User Experience Report — CrUX) através de três métricas fundamentais:</h4>
+    <ol>
+        <li><strong>LCP (<em>Largest Contentful Paint</em> — meta &le; 2.5 s):</strong> Tempo até o maior elemento visual acima da dobra (na PDP, a <strong>1ª foto da galeria do produto</strong>; na Home, o <strong>banner Hero principal</strong>) estar desenhado na tela.</li>
+        <li><strong>CLS (<em>Cumulative Layout Shift</em> — meta &le; 0.1):</strong> Estabilidade visual da página. Mede o quanto os elementos "pulam" enquanto o cliente tenta ler ou clicar (por exemplo, a foto do produto ou as opções de frete carregam sem altura reservada e empurram o botão <em>"Comprar"</em> para baixo no exato instante do toque).</li>
+        <li><strong>INP (<em>Interaction to Next Paint</em> — meta &le; 200 ms):</strong> Responsividade a interações. Mede o atraso entre o cliente tocar no botão de variante <code>"220V"</code> e o navegador pintar na tela o novo preço e a nova foto selecionada.</li>
+    </ol>
+
+    <h4><strong>As Decisões Arquiteturais Reais do Repositório (ADRs 001 a 005 e ADR 014):</strong></h4>
+    <h4>Para atingir nota verde nas três métricas em produção, o repositório <code>armazem-store</code> estabeleceu dois conjuntos de ADRs fundamentais:</h4>
+    <ul>
+        <li><strong>ADRs 001 a 005 (Priorização Máxima do LCP &amp; Proibição de Lazy-Load Acima da Dobra):</strong>
+            <ul>
+                <li>Bibliotecas de carrossel e componentes genéricos <code>&lt;Image&gt;</code> costumam aplicar <code>loading="lazy"</code> em todas as imagens por padrão. Quando a imagem Hero acima da dobra recebe <code>loading="lazy"</code>, o <em>Preload Scanner</em> do navegador ignora a imagem durante o download do HTML e só inicia a requisição de rede depois que o layout CSS e o JavaScript do carrossel terminam de rodar — adicionando <strong>800ms a 1.500ms</strong> ao LCP!</li>
+                <li><strong>Regra dos ADRs 001–005:</strong> A primeira imagem da PDP (<code>index === 0</code>) deve obrigatoriamente usar <code>loading="eager"</code>, <code>fetchPriority="high"</code>, <code>decoding="async"</code> e possuir um <code>&lt;link rel="preload" as="image" href="..." fetchpriority="high"&gt;</code> injetado no <code>&lt;head&gt;</code> pelo SSR. Apenas as imagens secundárias (<code>index &gt; 0</code>) recebem <code>loading="lazy"</code>.</li>
+            </ul>
+        </li>
+        <li><strong>ADR 014 (DOM Size &amp; Lazy Mount Abaixo da Dobra Preservando o SSR):</strong>
+            <ul>
+                <li>Uma PDP completa possui regiões muito pesadas abaixo da dobra: dezenas de avaliações com comentários e barras de estrelas, ficha técnica com 40 linhas e carrosséis de <em>"Quem viu, viu também"</em>.</li>
+                <li>Se o React montar e hidratar 2.500 nós DOM de uma só vez no carregamento inicial, a Main Thread fica bloqueada por centenas de milissegundos, degradando o <strong>INP</strong> quando o cliente tenta trocar a voltagem ou digitar o CEP no topo da página.</li>
+                <li><strong>Regra do ADR 014:</strong> Usar <code>IntersectionObserver</code> com margem de antecipação (<code>rootMargin: '200px 0px'</code>) para <strong>adiar a montagem dos componentes interativos pesados abaixo da dobra</strong> até o usuário iniciar a rolagem em direção a eles, mantendo um container leve com <code>min-height</code> reservada e resumo SSR para <strong>não prejudicar o SEO nem causar CLS</strong>.</li>
+            </ul>
+        </li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Galeria Otimizada para LCP/CLS (ADRs 001–005) + <code>LazyMountSection</code> (ADR 014)</strong></h4>
+    <pre><code>// 1. ecommerce-lab/storefront/src/plugins/components/pdp/CwvOptimizedPdpGallery.jsx
+import React from 'react';
+
+/**
+ * Implementação oficial dos ADRs 001 a 005 (LCP &amp; CLS na Galeria da PDP):
+ * - Imagem índice 0 (Hero LCP): loading="eager" + fetchPriority="high" + width/height/aspect-ratio fixos.
+ * - Imagens índice &gt; 0 (Miniaturas): loading="lazy" + fetchPriority="auto".
+ */
+export function CwvOptimizedPdpGallery({ product, selectedSku, activeIndex = 0, onSelectIndex }) {
+  const images = selectedSku?.images || product?.images || [];
+
+  if (images.length === 0) {
+    return (
+      &lt;div
+        className="pdp-gallery-empty-skeleton"
+        style={{ width: '100%', maxWidth: 560, aspectRatio: '1 / 1', minHeight: 400 }}
+        aria-label="Sem imagem disponível"
+      /&gt;
+    );
+  }
+
+  const activeImage = images[activeIndex] || images[0];
+  const isFirstImageActive = activeIndex === 0;
+
+  return (
+    &lt;div className="cwv-pdp-gallery"&gt;
+      {/* Container principal com aspect-ratio 1/1 reservado no CSS para garantir CLS = 0.00 */}
+      &lt;div
+        className="cwv-pdp-gallery__stage"
+        style={{
+          width: '100%',
+          maxWidth: 560,
+          aspectRatio: '1 / 1',
+          backgroundColor: '#fafafa',
+          overflow: 'hidden',
+        }}
+      &gt;
+        &lt;img
+          key={`${product.id}-${selectedSku?.repositoryId}-hero-${activeImage.path}`}
+          src={activeImage.url}
+          alt={activeImage.altText || product.displayName}
+          width={560}
+          height={560}
+          // ADRs 001-005: Jamais usar lazy na imagem inicial acima da dobra!
+          loading={isFirstImageActive ? 'eager' : 'lazy'}
+          fetchPriority={isFirstImageActive ? 'high' : 'auto'}
+          decoding="async"
+          style={{
+            width: '100%',
+            height: 'auto',
+            aspectRatio: '1 / 1',
+            objectFit: 'contain',
+            display: 'block',
+          }}
+        /&gt;
+      &lt;/div&gt;
+
+      {/* Faixa de miniaturas com altura mínima fixa (minHeight: 80px) para evitar Layout Shift */}
+      &lt;div
+        className="cwv-pdp-gallery__thumbs"
+        role="list"
+        style={{ display: 'flex', gap: 8, minHeight: 80, marginTop: 12 }}
+      &gt;
+        {images.map((img, idx) =&gt; {
+          const isSelected = idx === activeIndex;
+          return (
+            &lt;button
+              key={`${product.id}-${selectedSku?.repositoryId}-thumb-${img.path}`}
+              type="button"
+              role="listitem"
+              onClick={() =&gt; onSelectIndex(idx)}
+              aria-pressed={isSelected}
+              style={{ width: 76, height: 76, padding: 2 }}
+            &gt;
+              &lt;img
+                src={img.url}
+                alt={img.altText || `${product.displayName} miniatura ${idx + 1}`}
+                width={72}
+                height={72}
+                loading="lazy"
+                fetchPriority="auto"
+                decoding="async"
+                style={{ width: 72, height: 72, aspectRatio: '1 / 1', objectFit: 'cover' }}
+              /&gt;
+            &lt;/button&gt;
+          );
+        })}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <pre><code>// 2. ecommerce-lab/storefront/src/plugins/components/common/LazyMountSection.jsx
+import React, { useState, useEffect, useRef } from 'react';
+
+/**
+ * Implementação oficial do ADR 014 — DOM Size &amp; Lazy Mount com IntersectionObserver:
+ * - No SSR e no carregamento inicial acima da dobra, mantém apenas o cabeçalho semântico
+ *   e o resumo leve (`ssrSummaryFallback`) dentro de um container com `minHeight` reservado.
+ * - Quando o scroll do usuário chega a 200px da seção (`rootMargin: '200px 0px'`),
+ *   monta a árvore interativa completa (filtros de avaliações, paginação, galeria de fotos de clientes)
+ *   e desconecta o observer para nunca desmontar de volta durante a rolagem.
+ */
+export function LazyMountSection({
+  sectionId,
+  title,
+  minHeight = 380,
+  rootMargin = '200px 0px',
+  ssrSummaryFallback = null,
+  children,
+}) {
+  const [hasEnteredViewport, setHasEnteredViewport] = useState(false);
+  const sectionRef = useRef(null);
+
+  useEffect(() =&gt; {
+    if (hasEnteredViewport) return undefined;
+    const targetEl = sectionRef.current;
+
+    // Fallback imediato caso o ambiente não suporte IntersectionObserver
+    if (
+      !targetEl ||
+      typeof window === 'undefined' ||
+      typeof window.IntersectionObserver === 'undefined'
+    ) {
+      setHasEnteredViewport(true);
+      return undefined;
+    }
+
+    const observer = new window.IntersectionObserver(
+      (entries) =&gt; {
+        if (entries.some((entry) =&gt; entry.isIntersecting)) {
+          setHasEnteredViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin, threshold: 0.01 }
+    );
+
+    observer.observe(targetEl);
+    return () =&gt; observer.disconnect();
+  }, [hasEnteredViewport, rootMargin]);
+
+  return (
+    &lt;section
+      id={sectionId}
+      ref={sectionRef}
+      aria-label={title}
+      data-lazy-mounted={hasEnteredViewport}
+      style={{
+        minHeight: hasEnteredViewport ? undefined : minHeight,
+        containIntrinsicSize: `auto ${minHeight}px`,
+      }}
+    &gt;
+      {hasEnteredViewport ? (
+        children
+      ) : (
+        &lt;div className="adr014-ssr-skeleton" style={{ minHeight }}&gt;
+          {ssrSummaryFallback}
+        &lt;/div&gt;
+      )}
+    &lt;/section&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 3.3:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Colocar <code>loading="lazy"</code> na 1ª imagem da PDP ou no Banner Principal da Home (Violação dos ADRs 001 a 005):</strong> Nunca aplique <code>loading="lazy"</code> de forma cega em todas as fotos de um carrossel. Verifique sempre o índice: <code>loading={index === 0 ? 'eager' : 'lazy'}</code> e <code>fetchPriority={index === 0 ? 'high' : 'auto'}</code>.</li>
+            <li><strong>Pitfall 2 — Colocar <code>fetchPriority="high"</code> em 15 imagens da vitrine ao mesmo tempo:</strong> Quando todas as imagens pedem prioridade alta, a fila HTTP/2 e HTTP/3 do navegador satura e a foto principal do LCP volta a competir por largura de banda com miniaturas secundárias. Use <code>fetchPriority="high"</code> em <strong>no máximo 1 ou 2 ativos críticos</strong> acima da dobra.</li>
+            <li><strong>Pitfall 3 — Não desconectar o <code>IntersectionObserver</code> e desmontar a seção ao rolar para cima:</strong> Se você fizer <code>setHasEnteredViewport(entry.isIntersecting)</code> (alternando entre <code>true</code> e <code>false</code>), toda vez que o cliente rolar a página para cima a seção abaixo dele será destruída, mudando de altura brusca (causando <strong>CLS alto</strong>) e forçando remontagem cara na Main Thread (piorando o <strong>INP</strong>).</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Estratégias de Otimização de Core Web Vitals na PDP</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Ativo / Região da PDP</th>
+                <th>Métrica Alvo</th>
+                <th>Configuração no SSR (<code>&lt;head&gt;</code> / HTML)</th>
+                <th>Configuração no Componente React</th>
+                <th>ADR de Referência</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>1ª Foto do Produto (Hero Image)</strong></td>
+                <td><strong>LCP</strong> (&le; 2.5 s) &amp; <strong>CLS</strong> (&le; 0.1)</td>
+                <td><code>&lt;link rel="preload" as="image" href="..." fetchpriority="high" /&gt;</code></td>
+                <td><code>loading="eager"</code>, <code>fetchPriority="high"</code>, <code>width={560}</code>, <code>height={560}</code>, <code>aspectRatio: '1/1'</code></td>
+                <td><strong>ADRs 001 a 005</strong></td>
+            </tr>
+            <tr>
+                <td><strong>Miniaturas 2..N da Galeria</strong></td>
+                <td>Economia de Banda &amp; <strong>CLS</strong></td>
+                <td>Sem preload no <code>&lt;head&gt;</code></td>
+                <td><code>loading="lazy"</code>, <code>fetchPriority="auto"</code>, <code>width={72}</code>, <code>height={72}</code></td>
+                <td><strong>ADRs 001 a 005</strong></td>
+            </tr>
+            <tr>
+                <td><strong>Simulador de Frete &amp; Cards de Preço</strong></td>
+                <td><strong>CLS</strong> (&le; 0.1) &amp; <strong>INP</strong> (&le; 200 ms)</td>
+                <td>Container com altura reservada</td>
+                <td>Skeleton de altura fixa (<code>minHeight</code>) durante o <code>loading</code> para não deslocar o rodapé</td>
+                <td>Boas práticas CWV</td>
+            </tr>
+            <tr>
+                <td><strong>Seção Completa de Avaliações Abaixo da Dobra</strong></td>
+                <td><strong>INP</strong> (&le; 200 ms), <strong>DOM Size</strong> &amp; <strong>CLS</strong></td>
+                <td>Resumo estático leve + JSON-LD <code>AggregateRating</code> já presente no <code>&lt;head&gt;</code></td>
+                <td><code>LazyMountSection</code> com <code>IntersectionObserver</code> (<code>rootMargin: '200px 0px'</code>) e <code>minHeight: 380</code></td>
+                <td><strong>ADR 014</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/plugins/components/pdp/CwvOptimizedPdpGallery.jsx</code> e <code>src/plugins/components/common/LazyMountSection.jsx</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Atualizar a galeria da PDP com <code>CwvOptimizedPdpGallery</code> aplicando <code>loading="eager"</code> e <code>fetchPriority="high"</code> apenas na imagem índice <code>0</code>, com reserva de <code>aspect-ratio: 1 / 1</code>.</li>
+                <li>Encapsular a seção de listagem de avaliações abaixo da dobra no componente <code>LazyMountSection</code> (<code>IntersectionObserver</code> com <code>rootMargin: '200px 0px'</code> e <code>minHeight</code> contra CLS), preservando o resumo do SSR.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom3-mod3-4"></span>
+    <h2>4. Módulo 3.4 — Testes Automatizados com Jest e Spec-Driven Development</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>O que é Spec-Driven Development (SDD) Guiado por <code>samples/</code> Reais?</strong></h4>
+    <h4>Em sistemas de e-commerce tradicionais, os testes unitários costumam ser escritos <em>depois</em> do código usando objetos mockados inventados pelo próprio desenvolvedor (<code>{ id: 1, price: 10 }</code>). Quando o código vai para produção e encontra o estado real do catálogo do Oracle CX Commerce — onde um produto pode vir com <code>currencyCode: null</code>, <code>childSKUs</code> com strings monetárias ou <code>reviews.totalCount: 0</code> — o gerador de SEO quebra silenciosamente.</h4>
+
+    <h4>No repositório <code>osf/workspace</code> (<code>src/core/common/utils/seo/specs/</code>), a equipe adota o <strong>Spec-Driven Development (SDD)</strong>:</h4>
+    <ol>
+        <li><strong>A Especificação (<code>especificacao.md</code>) nasce primeiro:</strong> Documenta todas as invariantes do domínio (regras de <code>Offer</code> vs. <code>AggregateOffer</code>, fallback <code>BRL</code>, omissão de <code>AggregateRating</code> zerado e <code>BreadcrumbList</code>).</li>
+        <li><strong>Snapshots Reais Congelados (<code>specs/samples/*.json</code>):</strong> Em vez de mocks artificiais, a pasta <code>samples/</code> guarda extrações reais do <code>state.json</code> de produção representando os arquétipos críticos do catálogo:
+            <ul>
+                <li><code>single-sku.json</code>: Produto com SKU único em estoque;</li>
+                <li><code>multi-sku-variants.json</code>: Produto com variantes (110V e 220V) de preços e estoques distintos;</li>
+                <li><code>out-of-stock-no-currency.json</code>: Produto 100% esgotado e sem <code>currencyCode</code> definido;</li>
+                <li><code>product-with-reviews.json</code>: Produto com avaliações aprovadas e árvore completa de categorias.</li>
+            </ul>
+        </li>
+        <li><strong>Suíte Jest Determinística:</strong> Os testes importam diretamente os arquivos de <code>samples/</code> e fazem asserções cirúrgicas sobre os nós do grafo <code>@graph</code> emitido, servindo como portão de qualidade (<em>Quality Gate</em>) no CI/CD.</li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Configuração do Jest (<code>jest.config.js</code>) e Testes de Contrato SDD</strong></h4>
+    <pre><code>// ecommerce-lab/storefront/jest.config.js
+module.exports = {
+  testEnvironment: 'node',
+  roots: ['&lt;rootDir&gt;/src'],
+  testMatch: ['**/__tests__/**/*.js', '**/?(*.)+(spec|test).js'],
+  clearMocks: true,
+  restoreMocks: true,
+  collectCoverageFrom: [
+    'src/core/common/utils/seo/**/*.js',
+    'src/core/app/ssr/**/*.js',
+    'src/plugins/selectors/**/*.js',
+  ],
+  coverageThreshold: {
+    global: {
+      branches: 90,
+      functions: 95,
+      lines: 95,
+      statements: 95,
+    },
+  },
+};</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 3.4:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Vazar Mocks Globais (<code>global.fetch</code> ou <code>jest.spyOn</code>) entre Testes:</strong> Se um teste simula erro HTTP 500 substituindo <code>global.fetch = jest.fn(...)</code> e não limpa o mock no <code>afterEach</code> (ou via <code>clearMocks: true</code> e <code>restoreMocks: true</code> no <code>jest.config.js</code>), o teste seguinte herdará o mock quebrado e falhará de forma intermitente dependendo da ordem de execução.</li>
+            <li><strong>Pitfall 2 — Usar <code>expect(jsonLd).toMatchSnapshot()</code> cego como único teste de SEO:</strong> Quando um snapshot grande de 200 linhas falha, desenvolvedores costumam rodar <code>jest -u</code> para atualizar o snapshot sem perceber que o campo <code>"@type": "AggregateOffer"</code> regrediu para <code>"Offer"</code> ou que <code>priceCurrency</code> virou <code>undefined</code>. Use sempre asserções explícitas nos campos de contrato do Schema.org!</li>
+            <li><strong>Pitfall 3 — Mutar o objeto importado de <code>samples/</code> dentro de um teste:</strong> Em Node.js/Jest, módulos JSON importados são cacheados em memória. Se o Teste 1 fizer <code>sampleSingleSku.product.currencyCode = null</code> diretamente no objeto importado, o Teste 2 receberá o sample corrompido! Caso precise testar variações sobre um sample, faça clone profundo (<code>structuredClone(sampleSingleSku)</code>).</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Abordagens de Teste no Front-end de E-commerce</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Abordagem de Teste</th>
+                <th>Fonte dos Dados de Entrada</th>
+                <th>Risco de Regressão Silenciosa</th>
+                <th>Velocidade de Execução</th>
+                <th>Adequação para Módulos SSR / SEO JSON-LD</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Testes com Mocks Artificiais (<code>{ id: 1 }</code>)</strong></td>
+                <td>Inventada manualmente pelo dev</td>
+                <td><strong>Alto:</strong> Não reflete campos ausentes ou aninhamentos reais do OSF</td>
+                <td>Ultrarrápida (&lt; 10ms)</td>
+                <td><strong>Insuficiente</strong> (não valida contratos reais do catálogo)</td>
+            </tr>
+            <tr>
+                <td><strong>Snapshot Testing Cego (<code>toMatchSnapshot</code>)</strong></td>
+                <td>Qualquer objeto</td>
+                <td><strong>Muito Alto:</strong> <code>jest -u</code> aprova regressões de schema sem revisão</td>
+                <td>Rápida</td>
+                <td><strong>Perigoso</strong> quando usado isoladamente sem asserções de contrato</td>
+            </tr>
+            <tr>
+                <td><strong>Spec-Driven Development (SDD) com <code>samples/</code> Reais</strong></td>
+                <td>Snapshots congelados do <code>state.json</code> real de produção (<code>specs/samples/</code>)</td>
+                <td><strong>Mínimo:</strong> Asserções explícitas validam cada regra de <code>especificacao.md</code></td>
+                <td>Ultrarrápida (&lt; 20ms em ambiente Node)</td>
+                <td><strong>Padrão Oficial de Produção (<code>osf/workspace</code>)</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/jest.config.js</code> e <code>src/core/common/utils/seo/specs/</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Configurar o Jest no pacote <code>storefront/</code> com <code>clearMocks: true</code> e <code>restoreMocks: true</code>.</li>
+                <li>Estruturar o diretório <code>src/core/common/utils/seo/specs/samples/</code> com os 4 snapshots reais de catálogo e a suíte completa <code>buildPdpJsonLd.spec.js</code>.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="ecom3-lab"></span>
+        <h2>5. Projeto Prático 3: Gerador e Validador SSR de JSON-LD (<code>Product</code> + <code>BreadcrumbList</code>) Guiado por Samples</h2>
+
+        <h3>5.1 Objetivo e Contexto de Engenharia</h3>
+        <h4>Construir e testar com <strong>100% de precisão</strong>, dentro de <code>ecommerce-lab/storefront/src/core/common/utils/seo/</code>, o módulo puro em JavaScript responsável por receber o <code>state.json</code> real do catálogo no SSR e emitir o grafo <code>&lt;script type="application/ld+json"&gt;</code> completo de uma PDP, validado por uma suíte <strong>Jest</strong> guiada pelos 4 cenários de <code>samples/</code>.</h4>
+
+        <h3>5.2 Os 2 Requisitos Obrigatórios de Aceite (Definition of Done)</h3>
+        <ol>
+            <li><strong>Requisito 1 — Emissão Dinâmica de <code>Product</code>, <code>Offer</code>/<code>AggregateOffer</code>, <code>AggregateRating</code> e <code>BreadcrumbList</code>:</strong>
+                <ul>
+                    <li>Emitir <code>Offer</code> quando houver SKU único (ou variantes com mesmo preço) e <code>AggregateOffer</code> (<code>lowPrice</code>, <code>highPrice</code>, <code>offerCount</code>, <code>offers</code>) quando houver múltiplos SKUs com preços distintos;</li>
+                    <li>Garantir fallback automático para <code>"priceCurrency": "BRL"</code> quando a moeda estiver ausente e <code>"availability": "https://schema.org/OutOfStock"</code> quando nenhum SKU tiver estoque;</li>
+                    <li>Emitir <code>AggregateRating</code> exclusivamente quando o produto possuir avaliações válidas (<code>reviewCount &gt; 0</code>), e montar a <code>BreadcrumbList</code> ordenada (<code>position: 1..N</code>) a partir da árvore de categorias.</li>
+                </ul>
+            </li>
+            <li><strong>Requisito 2 — Suíte Jest Guiada pelos 4 Cenários de <code>samples/</code> + Teste Anti-XSS:</strong>
+                <ul>
+                    <li>Validar os 4 payloads reais congelados em <code>src/core/common/utils/seo/specs/samples/</code> e garantir que <code>serializeJsonLdForScript</code> escape qualquer tentativa de injeção de <code>&lt;/script&gt;</code>.</li>
+                </ul>
+            </li>
+        </ol>
+
+        <h3>5.3 Arquitetura de Arquivos do Projeto Prático 3 no Monorepo</h3>
+        <pre><code>ecommerce-lab/storefront/
+├── jest.config.js
+└── src/
+    └── core/
+        └── common/
+            └── utils/
+                └── seo/
+                    ├── buildPdpJsonLd.js                        # Gerador puro de grafo JSON-LD + serializador anti-XSS
+                    └── specs/
+                        ├── especificacao.md                     # Contrato formal SDD do grafo Schema.org da PDP
+                        ├── buildPdpJsonLd.spec.js               # Suíte Jest validando os 4 cenários + segurança SSR
+                        └── samples/
+                            ├── index.js                         # Exportador dos 4 samples reais congelados
+                            ├── single-sku.json                  # Cenário 1: SKU único em estoque
+                            ├── multi-sku-variants.json          # Cenário 2: Variantes 110V/220V com preços distintos
+                            ├── out-of-stock-no-currency.json    # Cenário 3: Sem estoque e sem currencyCode (fallback BRL)
+                            └── product-with-reviews.json        # Cenário 4: Com avaliações (4.8 / 127) e 3 categorias</code></pre>
+
+        <h3>5.4 Implementação Completa dos 4 <code>samples/</code> e da Suíte Jest (<code>buildPdpJsonLd.spec.js</code>)</h3>
+        <pre><code>// 1. ecommerce-lab/storefront/src/core/common/utils/seo/specs/samples/index.js
+
+/**
+ * Cenário 1: Produto com SKU único em estoque e sem avaliações cadastradas
+ */
+export const sampleSingleSku = {
+  product: {
+    id: 'prod-tv-50',
+    displayName: 'Smart TV LED 50" 4K Samsung Crystal UHD',
+    description: 'Smart TV 50 polegadas 4K com processador Crystal 4K.',
+    brand: 'Samsung',
+    route: '/smart-tv-led-50-4k-samsung/p/prod-tv-50',
+    currencyCode: 'BRL',
+    fullImageURLs: ['/file/v1/products/tv-50-front.jpg'],
+    categories: [
+      { id: 'cat-tv', displayName: 'TV e Vídeo', route: '/tv-e-video' },
+      { id: 'cat-smart', displayName: 'Smart TV', route: '/tv-e-video/smart-tv' },
+    ],
+    childSKUs: [
+      {
+        repositoryId: 'sku-tv-50-bivolt',
+        salePrice: 2399.9,
+        listPrice: 2799.0,
+        inStock: true,
+        stockLevel: 12,
+      },
+    ],
+  },
+};
+
+/**
+ * Cenário 2: Produto com múltiplos SKUs (110V e 220V) com preços e estoques distintos
+ */
+export const sampleMultiSkuVariants = {
+  product: {
+    id: 'prod-geladeira-400',
+    displayName: 'Geladeira Consul Frost Free 405L',
+    brand: 'Consul',
+    route: '/geladeira-consul-405l/p/prod-geladeira-400',
+    currencyCode: 'BRL',
+    fullImageURLs: ['https://cdn.armazemparaiba.com.br/img/geladeira-405.jpg'],
+    categories: [
+      { id: 'cat-eletro', displayName: 'Eletrodomésticos', route: '/eletrodomesticos' },
+    ],
+    childSKUs: [
+      {
+        repositoryId: 'sku-gel-110v',
+        displayName: 'Geladeira Consul 405L 110V',
+        salePrice: 3199.0,
+        listPrice: 3599.0,
+        inStock: true,
+        stockLevel: 5,
+      },
+      {
+        repositoryId: 'sku-gel-220v',
+        displayName: 'Geladeira Consul 405L 220V',
+        salePrice: 2999.0,
+        listPrice: 3599.0,
+        inStock: false,
+        stockLevel: 0,
+      },
+    ],
+  },
+};
+
+/**
+ * Cenário 3: Produto 100% sem estoque e sem currencyCode explícito (deve assumir fallback BRL e OutOfStock)
+ */
+export const sampleOutOfStockNoCurrency = {
+  product: {
+    id: 'prod-ar-9000',
+    displayName: 'Ar-Condicionado Split Inverter 9000 BTUs',
+    brand: 'LG',
+    route: '/ar-condicionado-lg-9000/p/prod-ar-9000',
+    currencyCode: null,
+    fullImageURLs: ['/file/v1/products/ar-lg.jpg'],
+    categories: [],
+    childSKUs: [
+      {
+        repositoryId: 'sku-ar-220v',
+        salePrice: 1899.0,
+        listPrice: 2199.0,
+        inStock: false,
+        stockLevel: 0,
+      },
+    ],
+  },
+};
+
+/**
+ * Cenário 4: Produto com avaliações aprovadas (AggregateRating) e árvore completa de 3 categorias (BreadcrumbList)
+ */
+export const sampleProductWithReviews = {
+  product: {
+    id: 'prod-airfryer-4l',
+    displayName: 'Fritadeira Elétrica Air Fryer Mondial 4L',
+    brand: 'Mondial',
+    route: '/air-fryer-mondial-4l/p/prod-airfryer-4l',
+    currencyCode: 'BRL',
+    fullImageURLs: ['/file/v1/products/airfryer-4l.jpg'],
+    categories: [
+      { id: 'cat-portateis', displayName: 'Eletroportáteis', route: '/eletroportateis' },
+      { id: 'cat-cozinha', displayName: 'Cozinha', route: '/eletroportateis/cozinha' },
+      { id: 'cat-fritadeiras', displayName: 'Fritadeiras', route: '/eletroportateis/cozinha/fritadeiras' },
+    ],
+    reviews: {
+      averageRating: 4.85,
+      totalCount: 127,
+    },
+    childSKUs: [
+      {
+        repositoryId: 'sku-af-110v',
+        salePrice: 349.9,
+        listPrice: 449.9,
+        inStock: true,
+        stockLevel: 30,
+      },
+      {
+        repositoryId: 'sku-af-220v',
+        salePrice: 349.9, // Mesmo preço do SKU 110V -&gt; deve emitir Offer simples!
+        listPrice: 449.9,
+        inStock: true,
+        stockLevel: 18,
+      },
+    ],
+  },
+};</code></pre>
+
+        <pre><code>// 2. ecommerce-lab/storefront/src/core/common/utils/seo/specs/buildPdpJsonLd.spec.js
+import { buildPdpJsonLd, serializeJsonLdForScript } from '../buildPdpJsonLd';
+import {
+  sampleSingleSku,
+  sampleMultiSkuVariants,
+  sampleOutOfStockNoCurrency,
+  sampleProductWithReviews,
+} from './samples';
+
+describe('Projeto Prático 3 — Suíte Jest SDD do Gerador SSR de JSON-LD (PDP)', () =&gt; {
+  const PUBLIC_ORIGIN = 'https://www.armazemparaiba.com.br';
+
+  const findNodeByType = (graphRoot, schemaType) =&gt;
+    graphRoot?.['@graph']?.find((node) =&gt; node['@type'] === schemaType);
+
+  test('Cenário 1 (samples/single-sku.json): emite Product com Offer simples, preço 2399.90, InStock e sem AggregateRating', () =&gt; {
+    const graphRoot = buildPdpJsonLd(sampleSingleSku, PUBLIC_ORIGIN);
+
+    expect(graphRoot['@context']).toBe('https://schema.org');
+    const productNode = findNodeByType(graphRoot, 'Product');
+
+    expect(productNode).toBeDefined();
+    expect(productNode.name).toBe('Smart TV LED 50" 4K Samsung Crystal UHD');
+    expect(productNode.sku).toBe('sku-tv-50-bivolt');
+    expect(productNode.image).toEqual([
+      'https://www.armazemparaiba.com.br/file/v1/products/tv-50-front.jpg',
+    ]);
+
+    expect(productNode.offers).toEqual({
+      '@type': 'Offer',
+      sku: 'sku-tv-50-bivolt',
+      priceCurrency: 'BRL',
+      price: '2399.90',
+      availability: 'https://schema.org/InStock',
+      itemCondition: 'https://schema.org/NewCondition',
+      url: 'https://www.armazemparaiba.com.br/smart-tv-led-50-4k-samsung/p/prod-tv-50',
+    });
+
+    // Como não há avaliações no sample 1, aggregateRating deve ser undefined
+    expect(productNode.aggregateRating).toBeUndefined();
+  });
+
+  test('Cenário 2 (samples/multi-sku-variants.json): emite AggregateOffer com lowPrice 2999.00 e highPrice 3199.00', () =&gt; {
+    const graphRoot = buildPdpJsonLd(sampleMultiSkuVariants, PUBLIC_ORIGIN);
+    const productNode = findNodeByType(graphRoot, 'Product');
+
+    expect(productNode.offers['@type']).toBe('AggregateOffer');
+    expect(productNode.offers.priceCurrency).toBe('BRL');
+    expect(productNode.offers.lowPrice).toBe('2999.00');
+    expect(productNode.offers.highPrice).toBe('3199.00');
+    expect(productNode.offers.offerCount).toBe(2);
+    // Basta 1 variante estar disponível (110V) para a oferta agregada estar InStock
+    expect(productNode.offers.availability).toBe('https://schema.org/InStock');
+    expect(productNode.offers.offers).toHaveLength(2);
+    expect(productNode.offers.offers[0].availability).toBe('https://schema.org/InStock');
+    expect(productNode.offers.offers[1].availability).toBe('https://schema.org/OutOfStock');
+  });
+
+  test('Cenário 3 (samples/out-of-stock-no-currency.json): assume fallback BRL, OutOfStock e omite BreadcrumbList vazia', () =&gt; {
+    const graphRoot = buildPdpJsonLd(sampleOutOfStockNoCurrency, PUBLIC_ORIGIN);
+    const productNode = findNodeByType(graphRoot, 'Product');
+    const breadcrumbNode = findNodeByType(graphRoot, 'BreadcrumbList');
+
+    expect(productNode.offers['@type']).toBe('Offer');
+    expect(productNode.offers.priceCurrency).toBe('BRL');
+    expect(productNode.offers.price).toBe('1899.00');
+    expect(productNode.offers.availability).toBe('https://schema.org/OutOfStock');
+    expect(breadcrumbNode).toBeUndefined();
+  });
+
+  test('Cenário 4 (samples/product-with-reviews.json): emite AggregateRating e BreadcrumbList ordenada 1..3', () =&gt; {
+    const graphRoot = buildPdpJsonLd(sampleProductWithReviews, PUBLIC_ORIGIN);
+    const productNode = findNodeByType(graphRoot, 'Product');
+    const breadcrumbNode = findNodeByType(graphRoot, 'BreadcrumbList');
+
+    // Os 2 SKUs possuem o mesmo preço (349.90), logo emite Offer simples
+    expect(productNode.offers['@type']).toBe('Offer');
+    expect(productNode.offers.price).toBe('349.90');
+
+    expect(productNode.aggregateRating).toEqual({
+      '@type': 'AggregateRating',
+      ratingValue: '4.8',
+      reviewCount: 127,
+      bestRating: '5',
+      worstRating: '1',
+    });
+
+    expect(breadcrumbNode).toBeDefined();
+    expect(breadcrumbNode.itemListElement).toHaveLength(3);
+    expect(breadcrumbNode.itemListElement.map((i) =&gt; i.position)).toEqual([1, 2, 3]);
+    expect(breadcrumbNode.itemListElement[2]).toEqual({
+      '@type': 'ListItem',
+      position: 3,
+      name: 'Fritadeiras',
+      item: 'https://www.armazemparaiba.com.br/eletroportateis/cozinha/fritadeiras',
+    });
+  });
+
+  test('Segurança SSR: serializeJsonLdForScript neutraliza injeção de &lt;/script&gt; no JSON-LD', () =&gt; {
+    const xssPayload = structuredClone(sampleSingleSku);
+    xssPayload.product.displayName = 'Smart TV &lt;/script&gt;&lt;script&gt;window.pwned=true&lt;/script&gt;';
+
+    const graphRoot = buildPdpJsonLd(xssPayload, PUBLIC_ORIGIN);
+    const safeString = serializeJsonLdForScript(graphRoot);
+
+    expect(safeString).not.toContain('&lt;/script&gt;');
+    expect(safeString).toContain('\\u003c/script\\u003e');
+  });
+});</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>Checklist de Code Review do Projeto Prático 3 (Fechamento das Fases 1 e 2 — Storefront):</strong></p>
+            <ol>
+                <li><strong>Conformidade ADRs 007 e 011:</strong> Simule no teste uma requisição SSR chegando com <code>req.protocol = 'http'</code>, <code>X-Forwarded-Proto: https</code> e <code>X-Forwarded-Host: evil-attacker.com</code>. Confirme que <code>resolveSafePublicOrigin(req)</code> rejeita o host malicioso e retorna <code>https://www.armazemparaiba.com.br</code>.</li>
+                <li><strong>Verificação dos 4 Cenários Jest:</strong> Execute <code>npx jest src/core/common/utils/seo/specs/buildPdpJsonLd.spec.js</code> e confirme 100% de aprovação nos 4 cenários de <code>samples/</code> e no teste de sanitização Anti-XSS.</li>
+                <li><strong>Auditoria Core Web Vitals (ADRs 001–005 e ADR 014):</strong> Inspecione o HTML gerado pelo SSR da PDP e confirme que a tag <code>&lt;link rel="preload" as="image" fetchpriority="high"&gt;</code> aponta para a mesma URL da 1ª foto renderizada com <code>loading="eager"</code>, e que a seção de avaliações abaixo da dobra permanece desmontada com <code>minHeight: 380px</code> até a rolagem atingir <code>200px</code> de proximidade.</li>
+            </ol>
+        </div>
+    </div>
+</section>

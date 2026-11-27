@@ -1,0 +1,1536 @@
+<span class="anchor" id="ecommerce-modulo-2"></span>
+<section data-module-id="ecommerce-modulo-2">
+    <h1>2. Gerenciamento de Estado Global (Redux, Redux-Saga) &amp; Arquitetura OSF (Trilha 2)</h1>
+
+    <div class="callout-dica">
+        <p><strong>Dica de Arquitetura OSF:</strong> O Oracle CX Commerce — Open Storefront Framework (OSF) organiza todo o fluxo de dados do Storefront em <strong>4 peças plugáveis</strong> registradas em <code>packages/apps/armazem-store/package.json</code>: <strong>Actions (Sagas)</strong>, <strong>Endpoints</strong>, <strong>Selectors</strong> e <strong>Subscribers</strong>, além do mecanismo de <strong>Aliases (<code>occ.aliases</code>)</strong> para sobrescrever módulos nativos sem tocar em <code>node_modules</code>.</p>
+    </div>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom2-mod2-1"></span>
+    <h2>1. Módulo 2.1 — Arquitetura Redux e Normalização de Estado</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que Estado Aninhado (Denormalizado) Quebra Vitrines, Favoritos e Carrinho?</strong></h4>
+    <h4>Em um grande e-commerce como o Armazém Paraíba, a mesma entidade de produto — por exemplo, a <strong>Geladeira Brastemp Frost Free Duplex 375L (<code>prod101</code>)</strong> e suas variantes (<code>sku101_110v</code>, <code>sku101_220v</code>) — aparece simultaneamente em <strong>cinco regiões distintas da interface</strong>:</h4>
+    <ol>
+        <li>Vitrine principal / Carrossel de ofertas da Home;</li>
+        <li>Página de Detalhe do Produto (PDP);</li>
+        <li>Drawer lateral de <strong>Lista de Favoritos (Wishlist)</strong>;</li>
+        <li>Mini-Cart (Sacola de compras no cabeçalho);</li>
+        <li>Barra inferior de <em>"Produtos Vistos Recentemente"</em>.</li>
+    </ol>
+
+    <h4>Quando uma aplicação armazena o estado de forma <strong>denormalizada (aninhada)</strong> — isto é, cada vitrine e cada item da lista de favoritos guarda sua própria cópia profunda do objeto JSON do produto e de seus SKUs — surge um bug clássico de produção:</h4>
+    <ul>
+        <li>O cliente abre a PDP da Geladeira e uma chamada de tempo real (ou cotação de estoque regional) descobre que o SKU <code>sku101_220v</code> acabou de esgotar (<code>inStock: false</code>) ou entrou em promoção relâmpago (<code>salePrice: 2799.00</code>).</li>
+        <li>Se apenas o objeto dentro do estado da PDP for atualizado, o <strong>Drawer de Favoritos</strong> e o <strong>Card da Vitrine</strong> continuarão exibindo <em>"Em Estoque"</em> com o preço antigo de <code>R$ 2.999,00</code>, induzindo o cliente a tentar comprar um item indisponível.</li>
+    </ul>
+
+    <h4><strong>A Store Redux Normalizada como um Banco Relacional em Memória:</strong></h4>
+    <h4>No <strong>Oracle OSF</strong>, a Store Redux única é modelada exatamente como um banco de dados relacional normalizado em memória RAM:</h4>
+    <ul>
+        <li><strong><code>catalogRepository</code> (<code>products</code>, <code>skus</code>, <code>categories</code>):</strong> Cada entidade vive em uma única tabela indexada por sua chave primária (<code>byId</code>). O objeto <code>products['prod101']</code> <strong>não</strong> contém os objetos completos dos SKUs aninhados; ele armazena apenas um array de chaves estrangeiras: <code>childSKUs: ['sku101_110v', 'sku101_220v']</code>.</li>
+        <li><strong><code>myRepository</code> (<code>wishlist</code>, <code>shipping</code>, <code>authOtp</code>):</strong> Extensões customizadas da loja. A lista de favoritos (<code>myRepository.wishlist</code>) guarda apenas <code>{ byProductId, allProductIds }</code>.</li>
+        <li><strong>Atualização Atômica em <code>O(1)</code>:</strong> Quando o preço ou estoque de <code>sku101_220v</code> muda, o reducer atualiza <strong>um único nó</strong> (<code>state.catalogRepository.skus['sku101_220v']</code>). Automaticamente, a PDP, a Vitrine, os Favoritos e o Mini-Cart passam a refletir o novo valor no mesmo ciclo de renderização!</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Formato Canônico da Store Normalizada OSF, Normalizador e Reducers Puros</strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/state/normalizers/catalogNormalizer.js
+
+/**
+ * Transforma um payload bruto aninhado da API/SSR em tabelas normalizadas indexadas por ID.
+ * Garante Fonte Única da Verdade (Single Source of Truth) para Produtos e SKUs.
+ */
+export function normalizeCatalogPayload(rawProducts = []) {
+  const productsById = {};
+  const skusById = {};
+
+  for (const rawProduct of rawProducts) {
+    if (!rawProduct?.id) continue;
+
+    const rawSkus = Array.isArray(rawProduct.childSKUs) ? rawProduct.childSKUs : [];
+    const skuIds = [];
+
+    for (const sku of rawSkus) {
+      const skuId = typeof sku === 'string' ? sku : sku?.repositoryId;
+      if (!skuId) continue;
+      skuIds.push(skuId);
+
+      if (typeof sku === 'object') {
+        skusById[skuId] = {
+          ...sku,
+          repositoryId: skuId,
+          productId: rawProduct.id,
+        };
+      }
+    }
+
+    productsById[rawProduct.id] = {
+      ...rawProduct,
+      // Substitui objetos pesados de SKU por referências leves de ID (Foreign Keys)
+      childSKUs: skuIds,
+    };
+  }
+
+  return { productsById, skusById };
+}</code></pre>
+
+    <pre><code>// ecommerce-lab/storefront/src/state/reducers/storeReducers.js
+import { normalizeCatalogPayload } from '../normalizers/catalogNormalizer';
+
+export const CATALOG_UPSERT_ENTITIES = 'CATALOG_UPSERT_ENTITIES';
+export const SKU_STOCK_PRICE_UPDATED = 'SKU_STOCK_PRICE_UPDATED';
+export const WISHLIST_TOGGLE_PRODUCT = 'WISHLIST_TOGGLE_PRODUCT';
+export const WISHLIST_HYDRATE_FROM_SERVER = 'WISHLIST_HYDRATE_FROM_SERVER';
+
+export const initialCatalogState = {
+  products: {
+    prod101: {
+      id: 'prod101',
+      displayName: 'Geladeira Brastemp Frost Free Duplex 375L',
+      brand: 'Brastemp',
+      route: '/produto/geladeira-brastemp-375l/prod101',
+      childSKUs: ['sku101_110v', 'sku101_220v'],
+      parentCategories: ['cat_eletro', 'cat_geladeiras'],
+      primaryFullImageURL: 'https://img.armazem.local/prod101-front.jpg',
+    },
+  },
+  skus: {
+    sku101_110v: {
+      repositoryId: 'sku101_110v',
+      productId: 'prod101',
+      voltage: '110V',
+      color: 'Inox',
+      listPrice: 3499.0,
+      salePrice: 2999.0,
+      inStock: true,
+      stockLevel: 14,
+    },
+    sku101_220v: {
+      repositoryId: 'sku101_220v',
+      productId: 'prod101',
+      voltage: '220V',
+      color: 'Inox',
+      listPrice: 3499.0,
+      salePrice: 2899.0,
+      inStock: false,
+      stockLevel: 0,
+    },
+  },
+  categories: {
+    cat_eletro: { id: 'cat_eletro', displayName: 'Eletrodomésticos', route: '/eletrodomesticos' },
+    cat_geladeiras: { id: 'cat_geladeiras', displayName: 'Geladeiras', route: '/eletrodomesticos/geladeiras' },
+  },
+};
+
+/**
+ * Reducer Puro do Repositório de Catálogo (catalogRepository)
+ */
+export function catalogRepositoryReducer(state = initialCatalogState, action) {
+  switch (action.type) {
+    case CATALOG_UPSERT_ENTITIES: {
+      const { productsById, skusById } = normalizeCatalogPayload(action.payload?.products || []);
+      return {
+        ...state,
+        products: {
+          ...state.products,
+          ...productsById,
+        },
+        skus: {
+          ...state.skus,
+          ...skusById,
+        },
+      };
+    }
+
+    case SKU_STOCK_PRICE_UPDATED: {
+      const { skuId, salePrice, listPrice, inStock, stockLevel } = action.payload;
+      const currentSku = state.skus[skuId];
+      if (!currentSku) return state;
+
+      // Atualização imutável cirúrgica: cria nova referência apenas para state, state.skus e state.skus[skuId]
+      return {
+        ...state,
+        skus: {
+          ...state.skus,
+          [skuId]: {
+            ...currentSku,
+            ...(salePrice !== undefined ? { salePrice } : {}),
+            ...(listPrice !== undefined ? { listPrice } : {}),
+            ...(inStock !== undefined ? { inStock } : {}),
+            ...(stockLevel !== undefined ? { stockLevel } : {}),
+          },
+        },
+      };
+    }
+
+    default:
+      return state;
+  }
+}
+
+/**
+ * Reducer Puro da Lista de Favoritos Normalizada (myRepository.wishlist)
+ */
+export function wishlistReducer(
+  state = { byProductId: {}, allProductIds: [], syncStatus: 'IDLE' },
+  action
+) {
+  switch (action.type) {
+    case WISHLIST_TOGGLE_PRODUCT: {
+      const { productId, preferredSkuId, timestamp } = action.payload;
+      const alreadyExists = Boolean(state.byProductId[productId]);
+
+      if (alreadyExists) {
+        const nextById = { ...state.byProductId };
+        delete nextById[productId];
+        return {
+          ...state,
+          byProductId: nextById,
+          allProductIds: state.allProductIds.filter((id) =&gt; id !== productId),
+        };
+      }
+
+      return {
+        ...state,
+        byProductId: {
+          ...state.byProductId,
+          [productId]: {
+            productId,
+            preferredSkuId,
+            addedAt: timestamp, // Recebido no payload da action para manter o reducer 100% puro!
+          },
+        },
+        allProductIds: [...state.allProductIds, productId],
+      };
+    }
+
+    case WISHLIST_HYDRATE_FROM_SERVER: {
+      const items = action.payload?.items || [];
+      const byProductId = {};
+      const allProductIds = [];
+
+      for (const item of items) {
+        if (!item?.productId || byProductId[item.productId]) continue;
+        byProductId[item.productId] = item;
+        allProductIds.push(item.productId);
+      }
+
+      return {
+        ...state,
+        byProductId,
+        allProductIds,
+        syncStatus: 'SYNCED',
+      };
+    }
+
+    default:
+      return state;
+  }
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 2.1:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Mutação Rasa (Shallow Mutation) dentro do Reducer:</strong> Fazer <code>state.skus[skuId].salePrice = 2599; return { ...state };</code> altera o objeto interno por referência sem criar um novo mapa <code>state.skus</code>. Como o Redux e o <code>reselect</code> verificam igualdade estrita de referência (<code>prevState.skus === nextState.skus</code>), a UI <strong>ignora a mudança</strong> e não atualiza o preço na tela!</li>
+            <li><strong>Pitfall 2 — Desincronia entre <code>byProductId</code> e <code>allProductIds</code>:</strong> Inserir um ID em <code>allProductIds</code> via <code>[...state.allProductIds, productId]</code> sem checar se <code>state.byProductId[productId]</code> já existe gera chaves duplicadas no array, disparando warnings de reconciliação (<code>Encountered two children with the same key</code>) e itens duplicados no Drawer de Favoritos.</li>
+            <li><strong>Pitfall 3 — Efeitos Colaterais e Impureza dentro do Reducer:</strong> Chamar <code>Date.now()</code>, <code>Math.random()</code> ou <code>localStorage.setItem()</code> dentro do corpo de um reducer viola a pureza determinística do Redux, quebrando testes de snapshot, time-travel debugging e hidratação SSR. Gere timestamps no Action Creator/Saga e persista efeitos em Sagas ou Subscribers.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Estado Aninhado (Denormalizado) vs. Estado Normalizado (Padrão OSF)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério</th>
+                <th>Estado Aninhado (Denormalizado)</th>
+                <th>Estado Normalizado (<code>byId</code> + <code>allIds</code> — Padrão OSF)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Estrutura de Dados</strong></td>
+                <td>Objetos de produto e SKUs duplicados dentro de vitrines, favoritos e sacola</td>
+                <td>Tabelas únicas <code>catalogRepository.products</code> e <code>skus</code>; listas guardam apenas IDs</td>
+            </tr>
+            <tr>
+                <td><strong>Custo de Atualização de Preço/Estoque</strong></td>
+                <td><code>O(N x M)</code> — precisa varrer todas as listas e vitrines para achar o SKU</td>
+                <td><strong><code>O(1)</code></strong> — atualiza <code>state.catalogRepository.skus[skuId]</code> em um único ponto</td>
+            </tr>
+            <tr>
+                <td><strong>Consistência Visual</strong></td>
+                <td><strong>Frágil:</strong> PDP mostra <em>"Sem estoque"</em>, mas Favoritos mostra <em>"Em estoque"</em></td>
+                <td><strong>100% Consistente:</strong> Todas as regiões da tela leem o mesmo ponteiro de SKU</td>
+            </tr>
+            <tr>
+                <td><strong>Re-renderização no React</strong></td>
+                <td>Atualiza o array inteiro da vitrine, re-renderizando todos os 24 cards</td>
+                <td>Atualiza apenas o SKU afetado; os outros 23 cards permanecem intactos</td>
+            </tr>
+            <tr>
+                <td><strong>Tamanho do Payload no SSR (<code>__INITIAL_STATE__</code>)</strong></td>
+                <td>Inflado (repete descrições e URLs de imagens do mesmo produto várias vezes)</td>
+                <td><strong>Compacto:</strong> Cada produto/SKU é serializado uma única vez no HTML do SSR</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/state/normalizers/catalogNormalizer.js</code> e <code>src/state/reducers/storeReducers.js</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Migrar o catálogo de produtos (<code>prod101</code>, <code>prod202</code>) e a lista de favoritos do Módulo 1 para uma Store Redux normalizada com <code>catalogRepository</code> (<code>products</code>, <code>skus</code>, <code>categories</code>) e <code>myRepository</code> (<code>wishlist</code>, <code>shipping</code>, <code>authOtp</code>).</li>
+                <li>Garantir que a adição/remoção de favoritos armazene exclusivamente <code>{ productId, preferredSkuId, addedAt }</code> indexado por ID.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom2-mod2-2"></span>
+    <h2>2. Módulo 2.2 — Selectors e Memoização com Reselect</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que Derivar Dados Sem Memoização Trava o Storefront?</strong></h4>
+    <h4>Com a Store Redux normalizada, os componentes React não leem objetos prontos; eles precisam <strong>cruzar (fazer <em>join</em>) e derivar dados</strong> de múltiplas tabelas:</h4>
+    <ul>
+        <li>Cruzar <code>catalogRepository.products[id]</code> + <code>catalogRepository.skus[skuId]</code> + <code>priceListGroupRepository</code> para calcular o preço efetivo, o percentual de desconto e o parcelamento;</li>
+        <li>Cruzar <code>myRepository.shipping.postalCode</code> + <code>myRepository.stores</code> para listar as lojas físicas com estoque para <strong>Retirada Rápida (Pickup in Store)</strong>;</li>
+        <li>Cruzar <code>myRepository.reviews</code> para calcular a distribuição percentual de estrelas (5 estrelas a 1 estrela).</li>
+    </ul>
+
+    <h4>Se um desenvolvedor escrever uma função seletora comum dentro do <code>useSelector</code> que retorna um novo objeto ou chama <code>.map()</code> / <code>.filter()</code>:</h4>
+    <pre><code>// ANTI-PADRÃO DE PERFORMANCE:
+const wishlistProducts = useSelector((state) =&gt;
+  state.myRepository.wishlist.allProductIds.map((id) =&gt; state.catalogRepository.products[id])
+);</code></pre>
+
+    <h4><strong>O que acontece em produção?</strong></h4>
+    <h4>No Redux, <strong>toda vez que qualquer action é despachada na aplicação</strong> (por exemplo, o cliente digitou um dígito no campo de OTP ou o scroll disparou telemetria), todos os <code>useSelector</code> montados na tela são executados. Como <code>.map()</code> cria uma <strong>nova referência de Array (<code>[] !== []</code>)</strong> a cada execução, o <code>useSelector</code> conclui que o dado mudou e <strong>força o componente a re-renderizar inutilmente</strong>!</h4>
+
+    <h4><strong>Como o <code>createSelector</code> (Reselect) Resolve o Problema no Repositório Real (<code>src/plugins/selectors/</code>):</strong></h4>
+    <h4>A biblioteca <strong>Reselect</strong> (<code>createSelector</code>) divide a leitura em duas fases:</h4>
+    <ol>
+        <li><strong>Input Selectors:</strong> Funções ultrarrápidas que apenas retornam referências diretas da Store (ex.: <code>state =&gt; state.catalogRepository.skus</code>).</li>
+        <li><strong>Result Function (Combiner):</strong> Só é executada se <strong>algum dos valores retornados pelos Input Selectors mudou de referência (<code>prevInput !== nextInput</code>)</strong>. Se nenhuma fatia relevante mudou, o <code>createSelector</code> não recalcula nada e retorna <strong>exatamente a mesma referência de objeto/array anterior</strong>, bloqueando re-renders desnecessários no React!</li>
+    </ol>
+
+    <h4>No repositório real (<code>packages/apps/armazem-store/src/plugins/selectors/</code>), quatro selectors sustentam a PDP e o cabeçalho da loja:</h4>
+    <ul>
+        <li><code>user-postal-code</code>: Resolve o CEP ativo do usuário (priorizando o CEP digitado na sessão e fazendo fallback para o endereço padrão do perfil autenticado);</li>
+        <li><code>price-group</code>: Deriva preço de lista, preço promocional, desconto e parcelamento do SKU sob a tabela de preço ativa;</li>
+        <li><code>stores-selector</code>: Filtra e ordena por distância as lojas físicas disponíveis para retirada no CEP atual que possuem saldo do SKU;</li>
+        <li><code>product-reviews-selector</code>: Deriva nota média, contagem total e barras percentuais de 1 a 5 estrelas sem duplicar dados na store.</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Os 4 Selectors Reais de <code>src/plugins/selectors/</code> + Selector de Favoritos (Join Normalizado)</strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/plugins/selectors/index.js
+import { createSelector } from 'reselect';
+
+// ============================================================================
+// 1. user-postal-code (src/plugins/selectors/user-postal-code.js)
+// ============================================================================
+const selectSessionPostalCode = (state) =&gt; state.myRepository?.shipping?.postalCode;
+const selectProfileDefaultAddressId = (state) =&gt; state.profileRepository?.defaultShippingAddressId;
+const selectProfileAddressesMap = (state) =&gt; state.profileRepository?.shippingAddresses || {};
+
+export const getUserPostalCode = createSelector(
+  [selectSessionPostalCode, selectProfileDefaultAddressId, selectProfileAddressesMap],
+  (sessionCep, defaultAddrId, addressesMap) =&gt; {
+    const profileCep = defaultAddrId ? addressesMap[defaultAddrId]?.postalCode : null;
+    const rawCep = sessionCep || profileCep || '';
+    const digits = String(rawCep).replace(/\D/g, '');
+    return digits.length === 8 ? digits : null;
+  }
+);
+
+// ============================================================================
+// 2. price-group (src/plugins/selectors/price-group.js)
+// Usa Selector Factory (makeGetProductActivePricing) para suportar múltiplos cards sem destruir o cache!
+// ============================================================================
+const selectProductsMap = (state) =&gt; state.catalogRepository?.products || {};
+const selectSkusMap = (state) =&gt; state.catalogRepository?.skus || {};
+const selectActivePriceGroup = (state) =&gt;
+  state.priceListGroupRepository?.activePriceGroup || { currency: 'BRL', maxInstallments: 10 };
+
+export const makeGetProductActivePricing = () =&gt;
+  createSelector(
+    [
+      selectProductsMap,
+      selectSkusMap,
+      selectActivePriceGroup,
+      (_, productId) =&gt; productId,
+      (_, __, selectedSkuId) =&gt; selectedSkuId,
+    ],
+    (products, skus, priceGroup, productId, selectedSkuId) =&gt; {
+      const product = products[productId];
+      if (!product) return null;
+
+      const resolvedSkuId = selectedSkuId || product.childSKUs?.[0];
+      const sku = skus[resolvedSkuId];
+      if (!sku) return null;
+
+      const listPrice = Number(sku.listPrice ?? 0);
+      const salePrice = Number(sku.salePrice ?? listPrice);
+      const effectivePrice = salePrice &gt; 0 &amp;&amp; salePrice &lt; listPrice ? salePrice : listPrice;
+      const discountPercent =
+        listPrice &gt; effectivePrice
+          ? Math.round(((listPrice - effectivePrice) / listPrice) * 100)
+          : 0;
+
+      const maxInstallments = Math.min(
+        priceGroup.maxInstallments || 10,
+        Math.max(1, Math.floor(effectivePrice / 50))
+      );
+      const installmentValue = Number((effectivePrice / maxInstallments).toFixed(2));
+
+      return {
+        productId,
+        skuId: resolvedSkuId,
+        currency: priceGroup.currency || 'BRL',
+        listPrice,
+        salePrice,
+        effectivePrice,
+        pixPrice: Number((effectivePrice * 0.95).toFixed(2)),
+        discountPercent,
+        installments: {
+          count: maxInstallments,
+          value: installmentValue,
+          interestFree: true,
+        },
+        inStock: Boolean(sku.inStock &amp;&amp; (sku.stockLevel ?? 1) &gt; 0),
+        stockLevel: sku.stockLevel ?? 0,
+      };
+    }
+  );
+
+// ============================================================================
+// 3. stores-selector (src/plugins/selectors/stores-selector.js)
+// ============================================================================
+const selectStoresByPostalCodeMap = (state) =&gt; state.myRepository?.stores?.byPostalCode || {};
+
+export const getAvailablePickupStores = createSelector(
+  [selectStoresByPostalCodeMap, getUserPostalCode, (_, skuId) =&gt; skuId],
+  (storesByCep, activeCep, skuId) =&gt; {
+    if (!activeCep || !Array.isArray(storesByCep[activeCep])) return [];
+
+    return storesByCep[activeCep]
+      .filter((store) =&gt; store.isActive &amp;&amp; (!skuId || (store.stockBySku?.[skuId] ?? 0) &gt; 0))
+      .sort((a, b) =&gt; (a.distanceKm ?? 999) - (b.distanceKm ?? 999));
+  }
+);
+
+// ============================================================================
+// 4. product-reviews-selector (src/plugins/selectors/product-reviews-selector.js)
+// ============================================================================
+const selectReviewsByProductMap = (state) =&gt; state.myRepository?.reviews?.byProductId || {};
+
+export const getProductReviewsSummary = createSelector(
+  [selectReviewsByProductMap, (_, productId) =&gt; productId],
+  (reviewsByProduct, productId) =&gt; {
+    const entry = reviewsByProduct[productId];
+    if (!entry || !entry.totalCount) {
+      return {
+        productId,
+        averageRating: 0,
+        totalCount: 0,
+        distributionPercent: { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 },
+        items: [],
+      };
+    }
+
+    const total = entry.totalCount;
+    const stars = entry.starsCount || {};
+    return {
+      productId,
+      averageRating: Number(entry.averageRating || 0),
+      totalCount: total,
+      distributionPercent: {
+        5: Math.round(((stars[5] || 0) / total) * 100),
+        4: Math.round(((stars[4] || 0) / total) * 100),
+        3: Math.round(((stars[3] || 0) / total) * 100),
+        2: Math.round(((stars[2] || 0) / total) * 100),
+        1: Math.round(((stars[1] || 0) / total) * 100),
+      },
+      items: entry.items || [],
+    };
+  }
+);
+
+// ============================================================================
+// 5. wishlist-selector (Join Relacional entre myRepository.wishlist e catalogRepository)
+// ============================================================================
+const selectWishlistIds = (state) =&gt; state.myRepository?.wishlist?.allProductIds || [];
+const selectWishlistById = (state) =&gt; state.myRepository?.wishlist?.byProductId || {};
+
+export const getPopulatedWishlistItems = createSelector(
+  [selectWishlistIds, selectWishlistById, selectProductsMap, selectSkusMap],
+  (allIds, wishlistById, productsMap, skusMap) =&gt; {
+    return allIds
+      .map((productId) =&gt; {
+        const meta = wishlistById[productId];
+        const product = productsMap[productId];
+        if (!meta || !product) return null;
+
+        const skuId = meta.preferredSkuId || product.childSKUs?.[0];
+        const sku = skusMap[skuId] || null;
+
+        return {
+          productId,
+          displayName: product.displayName,
+          primaryFullImageURL: product.primaryFullImageURL,
+          skuId,
+          skuDisplayName: sku ? `${sku.color || ''} ${sku.voltage || ''}`.trim() : '',
+          effectivePrice: sku ? sku.salePrice ?? sku.listPrice : 0,
+          inStock: Boolean(sku?.inStock),
+          addedAt: meta.addedAt,
+        };
+      })
+      .filter(Boolean);
+  }
+);</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 2.2:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Cache Thrashing ao compartilhar um único selector parametrizado entre 20 Cards de Vitrine:</strong> Um selector criado com <code>createSelector</code> tem memória de cache de <strong>tamanho 1</strong> (lembra apenas da última tupla de argumentos). Se 20 instâncias de <code>&lt;ProductCard productId={id} /&gt;</code> chamarem a mesma instância global <code>getProductPricing(state, productId)</code> no mesmo render, o Card 2 invalida o cache do Card 1, o Card 3 invalida o do Card 2 e a taxa de acerto do cache cai para <strong>0%</strong>! Em componentes repetidos em lista, crie uma <em>Selector Factory</em> (<code>makeGetProductActivePricing</code>) e instancie uma por componente com <code>useMemo(() =&gt; makeGetProductActivePricing(), [])</code>.</li>
+            <li><strong>Pitfall 2 — Transformar dados dentro do Input Selector:</strong> Nunca escreva um Input Selector como <code>(state) =&gt; Object.values(state.catalogRepository.products)</code>. Como <code>Object.values()</code> aloca um novo array a cada chamada, o Reselect achará que o input mudou em 100% das vezes e re-executará a Result Function sempre. Os Input Selectors devem apenas retornar ponteiros diretos da store.</li>
+            <li><strong>Pitfall 3 — Retornar fallback literal novo fora da Result Function:</strong> Mesmo no Input Selector, evite criar um novo objeto inline sem necessidade se ele for comparado diretamente; prefira constantes congeladas no escopo do módulo (<code>const EMPTY_MAP = Object.freeze({});</code>).</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Leitura Direta no <code>useSelector</code> vs. <code>createSelector</code> Global vs. Selector Factory</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Padrão de Selector</th>
+                <th>Tamanho do Cache</th>
+                <th>Re-render em Actions Não Relacionadas</th>
+                <th>Comportamento em Lista de 24 Cards (<code>productId</code> dinâmico)</th>
+                <th>Quando Utilizar no Storefront</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>useSelector(s =&gt; s.ids.map(...))</code> sem Reselect</strong></td>
+                <td><strong>0 (Sem Cache)</strong></td>
+                <td><strong>Sim (Sempre):</strong> Cria nova referência em toda action global</td>
+                <td>Re-renderiza todos os 24 cards a cada clique ou digitação na página</td>
+                <td><strong>Nunca</strong> (Proibido para objetos/arrays derivados)</td>
+            </tr>
+            <tr>
+                <td><strong><code>createSelector</code> Global Singleton</strong></td>
+                <td><strong>1 (Última chamada)</strong></td>
+                <td><strong>Não:</strong> Preserva referência se as fatias lidas não mudaram</td>
+                <td><strong>Cache Thrashing (0% hit):</strong> Cada card invalida o cache do card anterior</td>
+                <td>Dados únicos da página: <code>getUserPostalCode</code>, <code>getPopulatedWishlistItems</code>, PDP ativa</td>
+            </tr>
+            <tr>
+                <td><strong>Selector Factory (<code>makeGetProductActivePricing</code>)</strong></td>
+                <td><strong>1 por Instância de Componente</strong></td>
+                <td><strong>Não:</strong> Cada card mantém seu próprio cache isolado</td>
+                <td><strong>100% Cache Hit:</strong> Só recalcula o card cujo SKU realmente mudou de preço/estoque</td>
+                <td>Componentes renderizados múltiplas vezes com props distintas (Cards de Vitrine/Busca)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/plugins/selectors/</code> (<code>user-postal-code.js</code>, <code>price-group.js</code>, <code>stores-selector.js</code>, <code>product-reviews-selector.js</code> e <code>wishlist-selector.js</code>).</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar os 4 selectors reais do repositório <code>armazem-store</code> e o selector de join da lista de favoritos (<code>getPopulatedWishlistItems</code>).</li>
+                <li>Conectar a Mini-PDP e o Drawer de Favoritos aos selectors memoizados, validando que digitar no formulário de login OTP não dispara re-renderização nos componentes de preço, lojas ou favoritos.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom2-mod2-3"></span>
+    <h2>3. Módulo 2.3 — Assincronismo com Generators e Redux-Saga</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que Generators (<code>function*</code> e <code>yield</code>) e Redux-Saga em Vez de Thunks Imperativos?</strong></h4>
+    <h4>Em fluxos transacionais complexos de e-commerce — como o <strong>Login via OTP Multicanal</strong> (<code>precheck</code> &rarr; <code>buscar canais</code> &rarr; <code>solicitar código</code> &rarr; <code>validar código</code> &rarr; <code>sincronizar favoritos</code>) ou a <strong>Cotação de Frete com Timeout e Cancelamento</strong> — funções <code>async/await</code> espalhadas em <em>thunks</em> ou <code>useEffect</code> sofrem de três limitações estruturais:</h4>
+    <ol>
+        <li><strong>Falta de Cancelamento Cooperativo Declarativo:</strong> Uma Promise comum não possui semântica nativa de cancelamento encadeado quando uma nova action do mesmo tipo é disparada (ex.: o cliente clicou em <em>"Enviar OTP por SMS"</em> e 300ms depois trocou para <em>"Enviar OTP por WhatsApp"</em>).</li>
+        <li><strong>Dificuldade de Competição (<code>race</code>) e Paralelismo Controlado (<code>all</code>):</strong> Implementar um timeout global de 4 segundos que aborta automaticamente a chamada HTTP perdedora exige código boilerplate propenso a vazamentos de timers.</li>
+        <li><strong>Baixa Testabilidade Unitária:</strong> Testar uma função <code>async</code> obriga a mockar <code>global.fetch</code> ou módulos inteiros.</li>
+    </ol>
+
+    <h4><strong>Como Funcionam os Generators (<code>function*</code>) e os Effects do Redux-Saga:</strong></h4>
+    <h4>Uma função geradora (<code>function* minhaSaga()</code>) <strong>não executa chamadas HTTP por conta própria</strong>. A cada comando <code>yield call(fn, arg)</code> ou <code>yield put(action)</code>, o generator <strong>pausa sua execução</strong> e devolve para o middleware do Redux-Saga um <strong>objeto JavaScript puro descritivo (Effect)</strong>:</h4>
+    <ul>
+        <li><code>yield call(apiFn, payload)</code> &rarr; retorna <code>{ '@@redux-saga/IO': true, type: 'CALL', payload: { fn: apiFn, args: [payload] } }</code>.</li>
+        <li>O middleware do Redux-Saga lê esse descritor, executa a função real, aguarda a Promise resolver e injeta o resultado de volta no generator através de <code>gen.next(resultado)</code> (ou injeta o erro via <code>gen.throw(erro)</code>, caindo no <code>catch</code> da saga!).</li>
+        <li>Se o watcher estiver usando <strong><code>takeLatest(ACTION, workerSaga)</code></strong> e uma segunda <code>ACTION</code> chegar enquanto a primeira ainda está pausada no <code>yield call(...)</code>, o Redux-Saga invoca <strong><code>gen.return()</code></strong> no generator anterior! Isso faz a execução saltar <strong>diretamente para o bloco <code>finally { if (yield cancelled()) { ... } }</code></strong> da saga anterior, permitindo abortar o <code>AbortController</code> do socket HTTP imediatamente!</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Saga de Cotação de Frete com <code>takeLatest</code>, <code>race</code> (Timeout de 4s), <code>cancelled()</code> e <code>AbortController</code></strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/state/sagas/shippingSaga.js
+import { call, put, select, takeLatest, cancelled, race, delay } from 'redux-saga/effects';
+import { getUserPostalCode } from '../../plugins/selectors';
+import { createArmazemApiRequest } from '../../core/api/createArmazemApiRequest';
+
+export const SHIPPING_QUOTE_REQUESTED = 'SHIPPING_QUOTE_REQUESTED';
+export const SHIPPING_QUOTE_SUCCEEDED = 'SHIPPING_QUOTE_SUCCEEDED';
+export const SHIPPING_QUOTE_FAILED = 'SHIPPING_QUOTE_FAILED';
+export const SHIPPING_QUOTE_CANCELLED = 'SHIPPING_QUOTE_CANCELLED';
+
+/**
+ * Executor HTTP que consome o descritor gerado por createArmazemApiRequest
+ */
+export async function executeArmazemFetch(reqConfig) {
+  const response = await fetch(reqConfig.url, {
+    method: reqConfig.method,
+    headers: reqConfig.headers,
+    body: reqConfig.body,
+    signal: reqConfig.signal,
+  });
+
+  const body = await response.json().catch(() =&gt; ({}));
+  if (!response.ok) {
+    const err = new Error(body.detail || `Erro HTTP ${response.status}`);
+    err.status = response.status;
+    throw err;
+  }
+  return body;
+}
+
+/**
+ * Worker Saga de Frete:
+ * - Lê o CEP da Store via `select(getUserPostalCode)` caso não venha explícito no payload
+ * - Disputa `race` entre a chamada HTTP e um timeout de 4000ms
+ * - Cancela o socket de rede via AbortController no bloco `finally` se abortado por `takeLatest`
+ */
+export function* calculateShippingWorkerSaga(action) {
+  const { productId, skuId, cep: explicitCep } = action.payload;
+  const controller = new AbortController();
+
+  try {
+    const storeCep = yield select(getUserPostalCode);
+    const cleanCep = String(explicitCep || storeCep || '').replace(/\D/g, '');
+
+    if (!productId || !skuId || cleanCep.length !== 8) {
+      return;
+    }
+
+    const quoteKey = `${productId}:${skuId}:${cleanCep}`;
+    const requestDescriptor = createArmazemApiRequest({
+      method: 'POST',
+      route: '/integracao/frete',
+      body: {
+        cep: cleanCep,
+        produtos: [{ productId, skuId, quantidade: 1 }],
+      },
+      signal: controller.signal,
+    });
+
+    // Competição declarativa: Chamada HTTP vs. Timeout de 4 segundos
+    const { response, timeout } = yield race({
+      response: call(executeArmazemFetch, requestDescriptor),
+      timeout: delay(4000),
+    });
+
+    if (timeout) {
+      controller.abort();
+      throw new Error('As transportadoras demoraram muito para responder. Tente novamente.');
+    }
+
+    yield put({
+      type: SHIPPING_QUOTE_SUCCEEDED,
+      payload: {
+        quoteKey,
+        ownerProductId: productId,
+        skuId,
+        cep: cleanCep,
+        options: response.opcoes || [],
+        cacheHit: Boolean(response.cache_hit),
+      },
+    });
+  } catch (error) {
+    yield put({
+      type: SHIPPING_QUOTE_FAILED,
+      payload: {
+        productId,
+        skuId,
+        message: error.message || 'Não foi possível calcular o frete.',
+      },
+    });
+  } finally {
+    // Quando takeLatest cancela esta task porque uma nova cotação começou,
+    // a execução NÃO passa pelo catch — ela vem direto para o finally!
+    if (yield cancelled()) {
+      controller.abort();
+      yield put({
+        type: SHIPPING_QUOTE_CANCELLED,
+        payload: { productId, skuId },
+      });
+    }
+  }
+}
+
+export function* watchShippingSagas() {
+  yield takeLatest(SHIPPING_QUOTE_REQUESTED, calculateShippingWorkerSaga);
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 2.3:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Achar que o cancelamento do <code>takeLatest</code> cai no bloco <code>catch (error)</code>:</strong> Quando o Redux-Saga cancela uma task em andamento, ele chama <code>generator.return()</code> na VM JavaScript, o que <strong>pula o bloco <code>catch</code></strong> e executa diretamente o bloco <code>finally</code>! Se você colocar a limpeza ou o <code>controller.abort()</code> apenas no <code>catch</code>, a requisição HTTP antiga continuará rodando em background. Sempre use <code>finally { if (yield cancelled()) { ... } }</code>.</li>
+            <li><strong>Pitfall 2 — Invocar a função da API diretamente no <code>yield</code> (<code>yield executeArmazemFetch(req)</code> em vez de <code>yield call(executeArmazemFetch, req)</code>):</strong> Chamar <code>executeArmazemFetch(req)</code> diretamente executa a Promise na hora e entrega uma Promise bruta ao <code>yield</code>. Isso destrói a testabilidade declarativa da saga, pois <code>gen.next().value</code> deixa de ser um objeto descritor <code>CALL</code> comparável com <code>expect(gen.next().value).toEqual(call(...))</code>.</li>
+            <li><strong>Pitfall 3 — Usar <code>takeEvery</code> em ações de mutação de estado de tela (Busca, Frete, Solicitação de OTP):</strong> Com <code>takeEvery</code>, se o usuário clicar 3 vezes seguidas em <em>"Enviar código OTP"</em> ou trocar de variante rapidamente, as 3 tasks rodam em paralelo e a resposta mais lenta sobrescreve a mais recente. Para leitura/transação de UI, use <code>takeLatest</code> (ou <code>takeLeading</code> no botão de pagamento final).</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Effects de Concorrência e Orquestração do Redux-Saga</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Effect (<code>redux-saga/effects</code>)</th>
+                <th>Comportamento com Requisições Concorrentes</th>
+                <th>Cancelamento Automático?</th>
+                <th>Caso de Uso Real no Storefront Armazém Paraíba</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>takeLatest(pattern, saga)</code></strong></td>
+                <td>Cancela a task anterior imediatamente e inicia apenas a mais recente</td>
+                <td><strong>Sim</strong> (aciona <code>finally</code> + <code>yield cancelled()</code> na anterior)</td>
+                <td>Cálculo de frete na troca de SKU, escolha de canal OTP (WhatsApp/SMS), autocompletar de busca</td>
+            </tr>
+            <tr>
+                <td><strong><code>takeEvery(pattern, saga)</code></strong></td>
+                <td>Executa todas as tasks paralelamente sem cancelar nenhuma</td>
+                <td><strong>Não</strong></td>
+                <td>Disparo de logs independentes de telemetria/analytics (<code>GA4_EVENT_TRACKED</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>takeLeading(pattern, saga)</code></strong></td>
+                <td>Mantém a 1ª task rodando e <strong>ignora</strong> todas as novas até a 1ª terminar</td>
+                <td><strong>Não</strong> (descarta cliques extras)</td>
+                <td>Submissão final de pedido no Checkout para impedir cobrança duplicada por duplo clique</td>
+            </tr>
+            <tr>
+                <td><strong><code>race({ res: call(...), timeout: delay(4000) })</code></strong></td>
+                <td>Executa os efeitos em paralelo até o primeiro vencer</td>
+                <td><strong>Sim</strong> (cancela todos os efeitos perdedores)</td>
+                <td>Garantir SLA máximo de espera em chamadas a transportadoras ou gateways externos</td>
+            </tr>
+            <tr>
+                <td><strong><code>all([call(fn1), call(fn2)])</code></strong></td>
+                <td>Aguarda todos os efeitos completarem em paralelo (ou falha se um falhar)</td>
+                <td><strong>Sim</strong> (se um falhar, cancela os demais pendentes)</td>
+                <td>Carregar simultaneamente dados de Produto, Avaliações e Lojas no boot da página</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/state/sagas/shippingSaga.js</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Configurar o middleware <code>createSagaMiddleware()</code> na Store Redux do <code>storefront/</code>.</li>
+                <li>Migrar a chamada de frete da Mini-PDP para a saga <code>calculateShippingWorkerSaga</code> utilizando <code>takeLatest</code>, <code>select(getUserPostalCode)</code>, <code>race</code> com timeout de 4 segundos e cancelamento real via <code>AbortController</code> no bloco <code>finally</code>.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom2-mod2-4"></span>
+    <h2>4. Módulo 2.4 — Fluxo de Plugins do OSF: Actions &rarr; Endpoints &rarr; Store</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Como o Oracle CX Commerce (OSF) Padroniza Integrações e Extensões de Loja:</strong></h4>
+    <h4>Em uma equipe com dezenas de engenheiros atuando no mesmo Storefront (<code>packages/apps/armazem-store</code>), permitir que cada componente React faça chamadas <code>fetch()</code> ad-hoc com URLs hardcoded e despache actions arbitrárias gera caos arquitetural e falhas graves de segurança (como expor tokens internos ou URLs privadas de microsserviços no bundle JavaScript do cliente).</h4>
+
+    <h4>Por isso, o <strong>Oracle OSF</strong> impõe uma arquitetura modular orientada a plugins:</h4>
+    <ol>
+        <li><strong>Actions (<code>src/plugins/actions/</code>):</strong> Sagas registradas que orquestram o fluxo de negócio e acionam Endpoints.</li>
+        <li><strong>Endpoints (<code>src/plugins/endpoints/</code>):</strong> Módulos declarativos (como <code>get-shipping-options/index.js</code>, <code>request-otp/index.js</code>, <code>validate-otp/index.js</code>) que implementam dois métodos padronizados:
+            <ul>
+                <li><code>getRequest(payload, state)</code>: Recebe o payload da action e o estado atual da store, e retorna a configuração da requisição HTTP construída pelo cliente de proxy <strong><code>createArmazemApiRequest</code></strong>.</li>
+                <li><code>getResponse(response)</code>: Recebe o objeto HTTP <code>Response</code>, trata erros e retorna o <strong>delta de estado</strong> (ex.: <code>{ myRepository: { authOtp: { ... } } }</code>) que o reducer central do OSF mescla automaticamente na Store!</li>
+            </ul>
+        </li>
+        <li><strong>Proxy de Integração (<code>createArmazemApiRequest</code> &rarr; <code>armazem-api/index.js</code>):</strong> O navegador nunca conversa diretamente com o cluster Python/Django. Toda chamada para o back-end é encapsulada por <code>createArmazemApiRequest</code>, que envia a requisição para o proxy do BFF com dois cabeçalhos obrigatórios:
+            <ul>
+                <li><code>x-armazem-method</code>: O verbo HTTP real destinado ao serviço Django (<code>GET</code>, <code>POST</code>, <code>PUT</code>, <code>DELETE</code>);</li>
+                <li><code>x-armazem-route</code>: A rota interna do serviço de integração (obrigatoriamente prefixada por <code>/integracao/*</code>, como <code>/integracao/frete</code>, <code>/integracao/otp/request</code>, <code>/integracao/avaliacoes/prod101</code>).</li>
+            </ul>
+            O servidor Node do BFF valida a sessão/origem, anexa o segredo Service-to-Service (<code>X-Armazem-Proxy-Token</code>) e o <code>X-Correlation-ID</code>, e repassa ao Django (que validará esses cabeçalhos no Middleware que construiremos na Trilha 5!).
+        </li>
+        <li><strong>Subscribers (<code>src/plugins/subscribers/</code>) e <code>occ.aliases</code>:</strong>
+            <ul>
+                <li><strong>Subscribers:</strong> Observadores passivos da Store que disparam efeitos colaterais de marketing e segurança (eventos no <code>window.dataLayer</code> do Google Tag Manager, device fingerprint do <strong>antifraude Braspag</strong> e persistência de <strong>código de promotor de vendas</strong>) de forma 100% isolada da UI.</li>
+                <li><strong><code>occ.aliases</code> no <code>package.json</code>:</strong> Mapa de redirecionamento de imports do bundler do OSF que permite substituir um widget ou endpoint padrão da Oracle (<code>@oracle-cx-commerce/...</code>) por uma versão customizada da loja sem editar arquivos dentro de <code>node_modules</code>.</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: <code>createArmazemApiRequest</code>, Endpoint OSF (<code>get-shipping-options/index.js</code>), Subscriber Blindado e <code>occ.aliases</code></strong></h4>
+    <pre><code>// 1. ecommerce-lab/storefront/src/core/api/createArmazemApiRequest.js
+
+/**
+ * Construtor oficial de requisições para o Proxy de Integração (armazem-api/index.js).
+ * Garante que o browser nunca exponha IPs internos ou tokens Service-to-Service,
+ * roteando tudo via cabeçalhos x-armazem-method e x-armazem-route.
+ */
+export function createArmazemApiRequest({
+  method = 'GET',
+  route,
+  body = undefined,
+  query = undefined,
+  headers = {},
+  signal = undefined,
+}) {
+  if (!route || typeof route !== 'string' || !route.startsWith('/integracao/')) {
+    throw new Error(
+      `[createArmazemApiRequest] Rota inválida "${route}". Toda rota do back-end deve iniciar com "/integracao/".`
+    );
+  }
+
+  const normalizedMethod = method.toUpperCase();
+  const queryParams = query
+    ? new URLSearchParams(
+        Object.entries(query).filter(([, val]) =&gt; val !== undefined &amp;&amp; val !== null)
+      ).toString()
+    : '';
+
+  const fullTargetRoute = queryParams ? `${route}?${queryParams}` : route;
+
+  return {
+    url: '/ccstorex/custom/v1/armazem/proxy',
+    method: 'POST', // O túnel BFF do OSF recebe POST e despacha usando x-armazem-method
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'x-armazem-method': normalizedMethod,
+      'x-armazem-route': fullTargetRoute,
+      ...headers,
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  };
+}</code></pre>
+
+    <pre><code>// 2. ecommerce-lab/storefront/src/plugins/endpoints/get-shipping-options/index.js
+import { createArmazemApiRequest } from '../../../core/api/createArmazemApiRequest';
+
+/**
+ * Endpoint OSF real para cálculo de frete (src/plugins/endpoints/get-shipping-options/index.js)
+ */
+export default {
+  getRequest(payload, state) {
+    const fallbackCep = state?.myRepository?.shipping?.postalCode || '';
+    const cleanCep = String(payload.cep || fallbackCep).replace(/\D/g, '');
+
+    return createArmazemApiRequest({
+      method: 'POST',
+      route: '/integracao/frete',
+      body: {
+        cep: cleanCep,
+        produtos: [
+          {
+            productId: payload.productId,
+            skuId: payload.skuId,
+            quantidade: payload.quantity || 1,
+          },
+        ],
+      },
+      signal: payload.signal,
+    });
+  },
+
+  async getResponse(response, payload) {
+    const json = await response.json().catch(() =&gt; ({}));
+
+    if (!response.ok) {
+      return {
+        myRepository: {
+          shipping: {
+            loading: false,
+            error: json.detail || `Falha ao consultar frete (HTTP ${response.status})`,
+          },
+        },
+      };
+    }
+
+    const cleanCep = String(json.cep || payload.cep).replace(/\D/g, '');
+    const quoteKey = `${payload.productId}:${payload.skuId}:${cleanCep}`;
+
+    // Delta de estado mesclado pelo OSF na Store Redux
+    return {
+      myRepository: {
+        shipping: {
+          postalCode: cleanCep,
+          loading: false,
+          error: null,
+          quotesByKey: {
+            [quoteKey]: {
+              ownerProductId: payload.productId,
+              skuId: payload.skuId,
+              cep: cleanCep,
+              options: json.opcoes || [],
+              cacheHit: Boolean(json.cache_hit),
+            },
+          },
+        },
+      },
+    };
+  },
+};</code></pre>
+
+    <pre><code>// 3. ecommerce-lab/storefront/src/plugins/subscribers/store-side-effects-subscriber.js
+
+/**
+ * Subscriber de produção (src/plugins/subscribers/):
+ * Escuta mudanças de estado para acionar Google Analytics (dataLayer),
+ * Antifraude Braspag e persistência de código de promotor sem acoplar à UI.
+ */
+export function registerStoreSideEffectsSubscriber(store) {
+  let prevAuthStep = store.getState()?.myRepository?.authOtp?.step;
+  let prevPromoterCode = store.getState()?.myRepository?.promoter?.activeCode;
+
+  return store.subscribe(() =&gt; {
+    try {
+      const state = store.getState();
+      const nextAuthStep = state?.myRepository?.authOtp?.step;
+      const nextPromoterCode = state?.myRepository?.promoter?.activeCode;
+
+      // Efeito 1: Login OTP autenticado -&gt; Dispara evento GA4 + Vincula sessão no Antifraude Braspag
+      if (nextAuthStep !== prevAuthStep) {
+        prevAuthStep = nextAuthStep;
+
+        if (nextAuthStep === 'AUTHENTICATED') {
+          const authData = state.myRepository.authOtp;
+          if (typeof window !== 'undefined') {
+            window.dataLayer = window.dataLayer || [];
+            window.dataLayer.push({
+              event: 'otp_authentication_success',
+              auth_channel: authData.selectedChannel,
+              transaction_id: authData.transactionId,
+            });
+
+            if (typeof window.BraspagAntifraud?.bindUserSession === 'function') {
+              window.BraspagAntifraud.bindUserSession({
+                transactionId: authData.transactionId,
+                identifierHash: authData.identifier,
+              });
+            }
+          }
+        }
+      }
+
+      // Efeito 2: Código de vendedor/promotor aplicado -&gt; Persiste em sessionStorage para o checkout
+      if (nextPromoterCode !== prevPromoterCode) {
+        prevPromoterCode = nextPromoterCode;
+        if (typeof window !== 'undefined' &amp;&amp; nextPromoterCode) {
+          window.sessionStorage.setItem('@armazem:promoter_code', nextPromoterCode);
+        }
+      }
+    } catch (err) {
+      // ISOLAMENTO DE FALHA: AdBlockers frequentemente bloqueiam scripts de GTM/Antifraude.
+      // O catch garante que uma falha externa jamais interrompa o ciclo do Redux!
+      console.warn('[OSF Subscriber] Efeito colateral ignorado com segurança:', err);
+    }
+  });
+}</code></pre>
+
+    <pre><code>// 4. Exemplo de occ.aliases em packages/apps/armazem-store/package.json
+{
+  "name": "@armazem/armazem-store",
+  "version": "1.0.0",
+  "occ": {
+    "aliases": {
+      "@oracle-cx-commerce/react-widgets/product/product-shipping": "src/plugins/components/custom-product-shipping",
+      "@oracle-cx-commerce/endpoints/shipping/get-shipping-options": "src/plugins/endpoints/get-shipping-options"
+    }
+  }
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 2.4:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Chamar URLs internas do microsserviço Django diretamente do Browser sem passar por <code>createArmazemApiRequest</code>:</strong> Além de falhar por bloqueio de CORS e Mixed Content, expor o host interno ou a chave <code>ARMAZEM_PROXY_SHARED_SECRET</code> no código JavaScript do navegador permite que atacantes invoquem a API de integração diretamente contornando o BFF.</li>
+            <li><strong>Pitfall 2 — Deixar exceções escaparem de um Subscriber (Falha por AdBlocker):</strong> Navegadores com uBlock/Brave ou extensões de privacidade bloqueiam objetos globais como <code>window.BraspagAntifraud</code> ou scripts de pixel. Se o Subscriber não estiver protegido por <code>try / catch</code> e optional chaining (<code>?.</code>), uma exceção lançada dentro de <code>store.subscribe()</code> interrompe a notificação dos demais listeners do React-Redux, congelando a tela do cliente logo após o login!</li>
+            <li><strong>Pitfall 3 — Despachar <code>store.dispatch()</code> incondicionalmente dentro de um <code>store.subscribe()</code>:</strong> Se um Subscriber despachar uma action toda vez que a store mudar sem comparar <code>prevSlice !== nextSlice</code>, ele provocará recursão infinita (<code>Maximum call stack size exceeded</code>).</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: As 5 Peças de Arquitetura do Oracle CX Commerce (OSF)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Peça Arquitetural OSF</th>
+                <th>Localização em <code>armazem-store</code></th>
+                <th>Responsabilidade Única</th>
+                <th>O que NUNCA deve fazer</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>1. Actions (Sagas)</strong></td>
+                <td><code>src/plugins/actions/</code></td>
+                <td>Orquestrar fluxos assíncronos encadeados, aplicar <code>takeLatest</code> e invocar Endpoints</td>
+                <td>Montar URLs brutas de API ou manipular o DOM diretamente</td>
+            </tr>
+            <tr>
+                <td><strong>2. Endpoints</strong></td>
+                <td><code>src/plugins/endpoints/</code></td>
+                <td>Traduzir <code>(payload, state)</code> em request via <code>createArmazemApiRequest</code> (<code>getRequest</code>) e formatar o delta da Store (<code>getResponse</code>)</td>
+                <td>Conter lógica visual ou depender de variáveis globais do browser (<code>window</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>3. Selectors</strong></td>
+                <td><code>src/plugins/selectors/</code></td>
+                <td>Derivar e cruzar dados da Store normalizada com memoização (<code>createSelector</code>)</td>
+                <td>Mutar o estado da Store ou disparar chamadas HTTP</td>
+            </tr>
+            <tr>
+                <td><strong>4. Subscribers</strong></td>
+                <td><code>src/plugins/subscribers/</code></td>
+                <td>Observar mudanças de estado para disparar Analytics (GA4), Antifraude (Braspag) e storage de promotor</td>
+                <td>Lançar exceções não tratadas ou bloquear o fluxo principal de login/compra</td>
+            </tr>
+            <tr>
+                <td><strong>5. Aliases (<code>occ.aliases</code>)</strong></td>
+                <td><code>package.json</code></td>
+                <td>Redirecionar em tempo de build imports nativos <code>@oracle-cx-commerce/*</code> para código customizado da loja</td>
+                <td>Editar arquivos diretamente dentro da pasta <code>node_modules/</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/core/api/createArmazemApiRequest.js</code>, <code>src/plugins/endpoints/</code> e <code>src/plugins/subscribers/</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar o cliente <code>createArmazemApiRequest</code> injetando <code>x-armazem-method</code> e <code>x-armazem-route</code>.</li>
+                <li>Criar os endpoints modulares de frete (<code>get-shipping-options</code>) e de OTP (<code>request-otp</code>, <code>validate-otp</code>) seguindo o contrato <code>{ getRequest, getResponse }</code>.</li>
+                <li>Registrar o Subscriber blindado de telemetria (<code>dataLayer</code>) e antifraude.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="ecom2-lab"></span>
+        <h2>5. Projeto Prático 2: Fluxo Completo de Autenticação OTP (One-Time Password) + Favoritos</h2>
+
+        <h3>5.1 Objetivo e Contexto de Engenharia</h3>
+        <h4>Implementar em <code>ecommerce-lab/storefront/</code> a camada completa de estado global, integração via Proxy OSF e interface reativa para o <strong>Login Sem Senha via OTP (One-Time Password)</strong> integrado à <strong>Lista de Favoritos Normalizada</strong>, espelhando a arquitetura real de <code>request-otp</code> e <code>validate-otp</code> do Armazém Paraíba.</h4>
+
+        <h3>5.2 Máquina de Estados Encadeada do Fluxo OTP + Favoritos</h3>
+        <h4>O fluxo deve ser modelado em <strong>4 etapas encadeadas</strong> orquestradas por Redux-Saga (<code>takeLatest</code>) + Endpoints OSF (<code>createArmazemApiRequest</code>):</h4>
+        <pre><code>[Etapa 1: precheckOTP] (POST /integracao/otp/precheck)
+   Recebe CPF ou E-mail -&gt; Valida formato e identifica profileId do cliente
+         │
+         ▼
+[Etapa 2: getOTPProfileChannels] (GET /integracao/otp/channels?profileId=...)
+   Encadeado automaticamente após o precheck -&gt; Retorna canais mascarados:
+   • WhatsApp: "(86) 9****-1234"
+   • SMS:      "(86) 9****-1234"
+   • E-mail:   "ed***@gmail.com"
+         │
+         ▼
+[Etapa 3: requestOTP] (POST /integracao/otp/request)
+   Cliente escolhe o canal -&gt; Dispara código de 6 dígitos (trata HTTP 429 Rate Limit de 3/min)
+         │
+         ▼
+[Etapa 4: validateOTP] (POST /integracao/otp/validate)
+   Valida código de 6 dígitos -&gt; Autentica sessão -&gt; Sincroniza Favoritos da Store normalizada
+   -&gt; Subscriber dispara evento no dataLayer e vincula sessão no Antifraude Braspag!</code></pre>
+
+        <h3>5.3 Os 2 Requisitos Obrigatórios de Aceite (Definition of Done)</h3>
+        <ol>
+            <li><strong>Requisito 1 — Orquestração das 4 Etapas com Redux + Redux-Saga + Endpoints OSF:</strong> Modelar o fluxo <code>precheckOTP</code> &rarr; <code>getOTPProfileChannels</code> (WhatsApp/SMS/E-mail) &rarr; <code>requestOTP</code> &rarr; <code>validateOTP</code> passando obrigatoriamente por <code>createArmazemApiRequest</code> (<code>x-armazem-method</code> e <code>x-armazem-route</code>).</li>
+            <li><strong>Requisito 2 — Cancelamento de Concorrência (<code>takeLatest</code>) e Persistência de Favoritos Normalizados:</strong>
+                <ul>
+                    <li>Se o usuário clicar em <em>"Enviar por SMS"</em> e, enquanto a requisição ainda está carregando, clicar em <em>"Enviar por WhatsApp"</em>, o <code>takeLatest</code> deve cancelar a task do SMS (abortando o <code>AbortController</code> no bloco <code>finally</code>) para que apenas a transação do WhatsApp prevaleça.</li>
+                    <li>Os produtos favoritados antes ou durante a sessão devem permanecer na Store Redux normalizada (<code>myRepository.wishlist</code> referenciando <code>catalogRepository.products</code> e <code>skus</code> por ID) e ser sincronizados automaticamente na conclusão do <code>validateOTP</code>.</li>
+                </ul>
+            </li>
+        </ol>
+
+        <h3>5.4 Implementação Completa Integrada do Projeto Prático 2</h3>
+        <pre><code>// 1. ecommerce-lab/storefront/src/plugins/endpoints/otp-endpoints/index.js
+import { createArmazemApiRequest } from '../../../core/api/createArmazemApiRequest';
+
+export const precheckOtpEndpoint = {
+  getRequest(payload) {
+    return createArmazemApiRequest({
+      method: 'POST',
+      route: '/integracao/otp/precheck',
+      body: { identifier: payload.identifier },
+      signal: payload.signal,
+    });
+  },
+};
+
+export const getOtpProfileChannelsEndpoint = {
+  getRequest(payload) {
+    return createArmazemApiRequest({
+      method: 'GET',
+      route: '/integracao/otp/channels',
+      query: { profileId: payload.profileId },
+      signal: payload.signal,
+    });
+  },
+};
+
+export const requestOtpEndpoint = {
+  getRequest(payload) {
+    return createArmazemApiRequest({
+      method: 'POST',
+      route: '/integracao/otp/request',
+      body: {
+        identifier: payload.identifier,
+        channel: payload.channel, // 'whatsapp' | 'sms' | 'email'
+      },
+      signal: payload.signal,
+    });
+  },
+};
+
+export const validateOtpEndpoint = {
+  getRequest(payload) {
+    return createArmazemApiRequest({
+      method: 'POST',
+      route: '/integracao/otp/validate',
+      body: {
+        transaction_id: payload.transactionId,
+        code: payload.code,
+      },
+      signal: payload.signal,
+    });
+  },
+};</code></pre>
+
+        <pre><code>// 2. ecommerce-lab/storefront/src/plugins/actions/otpAuthSagas.js
+import { call, put, select, takeLatest, cancelled } from 'redux-saga/effects';
+import {
+  precheckOtpEndpoint,
+  getOtpProfileChannelsEndpoint,
+  requestOtpEndpoint,
+  validateOtpEndpoint,
+} from '../endpoints/otp-endpoints';
+
+export const OTP_PRECHECK_TRIGGER = 'OTP_PRECHECK_TRIGGER';
+export const OTP_REQUEST_TRIGGER = 'OTP_REQUEST_TRIGGER';
+export const OTP_VALIDATE_TRIGGER = 'OTP_VALIDATE_TRIGGER';
+export const OTP_RESET_FLOW = 'OTP_RESET_FLOW';
+export const OTP_PATCH_STATE = 'OTP_PATCH_STATE';
+export const WISHLIST_SYNC_SUCCEEDED = 'WISHLIST_SYNC_SUCCEEDED';
+
+const initialAuthOtpState = {
+  step: 'IDLE', // 'IDLE' | 'PRECHECK_LOADING' | 'CHANNELS_READY' | 'SENDING_OTP' | 'AWAITING_CODE' | 'VALIDATING_CODE' | 'AUTHENTICATED' | 'ERROR'
+  identifier: '',
+  profileId: null,
+  availableChannels: [],
+  selectedChannel: null,
+  transactionId: null,
+  maskedTarget: null,
+  expiresIn: 0,
+  accessToken: null,
+  loading: false,
+  error: null,
+};
+
+export function authOtpReducer(state = initialAuthOtpState, action) {
+  switch (action.type) {
+    case OTP_PATCH_STATE:
+      return { ...state, ...action.payload };
+    case OTP_RESET_FLOW:
+      return initialAuthOtpState;
+    default:
+      return state;
+  }
+}
+
+/**
+ * Saga 1 &amp; 2 Encadeadas: precheckOTP -&gt; getOTPProfileChannels
+ */
+export function* precheckAndFetchChannelsWorker(action, apiExecutor) {
+  const { identifier } = action.payload;
+  const controller = new AbortController();
+
+  try {
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'PRECHECK_LOADING',
+        identifier,
+        loading: true,
+        error: null,
+      },
+    });
+
+    // Passo 1: Precheck do CPF ou E-mail
+    const precheckReq = precheckOtpEndpoint.getRequest({
+      identifier,
+      signal: controller.signal,
+    });
+    const precheckData = yield call(apiExecutor, precheckReq);
+
+    // Passo 2: Encadeia automaticamente a busca de canais disponíveis para o profile_id
+    const channelsReq = getOtpProfileChannelsEndpoint.getRequest({
+      profileId: precheckData.profile_id,
+      signal: controller.signal,
+    });
+    const channelsData = yield call(apiExecutor, channelsReq);
+
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'CHANNELS_READY',
+        profileId: precheckData.profile_id,
+        availableChannels: channelsData.channels || [],
+        loading: false,
+        error: null,
+      },
+    });
+  } catch (error) {
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'ERROR',
+        loading: false,
+        error: error.message || 'Não foi possível localizar o cadastro informado.',
+      },
+    });
+  } finally {
+    if (yield cancelled()) {
+      controller.abort();
+    }
+  }
+}
+
+/**
+ * Saga 3: requestOTP (Envia o token de 6 dígitos pelo canal escolhido: WhatsApp, SMS ou E-mail)
+ */
+export function* requestOtpWorker(action, apiExecutor) {
+  const { channel } = action.payload;
+  const controller = new AbortController();
+
+  try {
+    const identifier = yield select((state) =&gt; state.myRepository?.authOtp?.identifier);
+
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'SENDING_OTP',
+        selectedChannel: channel,
+        loading: true,
+        error: null,
+      },
+    });
+
+    const reqConfig = requestOtpEndpoint.getRequest({
+      identifier,
+      channel,
+      signal: controller.signal,
+    });
+    const resData = yield call(apiExecutor, reqConfig);
+
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'AWAITING_CODE',
+        transactionId: resData.transaction_id,
+        maskedTarget: resData.masked_target,
+        expiresIn: resData.expires_in || 300,
+        loading: false,
+        error: null,
+      },
+    });
+  } catch (error) {
+    const rateLimited = error.status === 429;
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'CHANNELS_READY',
+        loading: false,
+        error: rateLimited
+          ? 'Muitas tentativas seguidas (máx. 3/min). Aguarde 60 segundos antes de solicitar outro código.'
+          : error.message || 'Erro ao enviar código de verificação.',
+      },
+    });
+  } finally {
+    if (yield cancelled()) {
+      // Se o cliente clicou em SMS e trocou rapidamente para WhatsApp, aborta o envio de SMS!
+      controller.abort();
+    }
+  }
+}
+
+/**
+ * Saga 4: validateOTP + Sincronização Automática da Lista de Favoritos Normalizada
+ */
+export function* validateOtpWorker(action, apiExecutor) {
+  const { code } = action.payload;
+  const controller = new AbortController();
+
+  try {
+    const transactionId = yield select((state) =&gt; state.myRepository?.authOtp?.transactionId);
+
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'VALIDATING_CODE',
+        loading: true,
+        error: null,
+      },
+    });
+
+    const reqConfig = validateOtpEndpoint.getRequest({
+      transactionId,
+      code,
+      signal: controller.signal,
+    });
+    const resData = yield call(apiExecutor, reqConfig);
+
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'AUTHENTICATED',
+        accessToken: resData.access_token,
+        loading: false,
+        error: null,
+      },
+    });
+
+    // Lê os IDs de produtos favoritados na Store normalizada para sincronizar com a conta logada
+    const wishlistProductIds = yield select(
+      (state) =&gt; state.myRepository?.wishlist?.allProductIds || []
+    );
+
+    if (wishlistProductIds.length &gt; 0) {
+      yield put({
+        type: WISHLIST_SYNC_SUCCEEDED,
+        payload: {
+          syncedProductIds: wishlistProductIds,
+          syncedAt: Date.now(),
+        },
+      });
+    }
+  } catch (error) {
+    yield put({
+      type: OTP_PATCH_STATE,
+      payload: {
+        step: 'AWAITING_CODE',
+        loading: false,
+        error: error.message || 'Código OTP inválido ou expirado.',
+      },
+    });
+  } finally {
+    if (yield cancelled()) {
+      controller.abort();
+    }
+  }
+}
+
+export function* createRootOtpWatcherSaga(apiExecutor) {
+  yield takeLatest(OTP_PRECHECK_TRIGGER, precheckAndFetchChannelsWorker, apiExecutor);
+  yield takeLatest(OTP_REQUEST_TRIGGER, requestOtpWorker, apiExecutor);
+  yield takeLatest(OTP_VALIDATE_TRIGGER, validateOtpWorker, apiExecutor);
+}</code></pre>
+
+        <pre><code>// 3. ecommerce-lab/storefront/src/plugins/components/auth/OtpLoginAndWishlistDrawer.jsx
+import React, { useState } from 'react';
+import { useDispatch, useSelector } from 'react-redux';
+import {
+  OTP_PRECHECK_TRIGGER,
+  OTP_REQUEST_TRIGGER,
+  OTP_VALIDATE_TRIGGER,
+  OTP_RESET_FLOW,
+} from '../../actions/otpAuthSagas';
+import { WISHLIST_TOGGLE_PRODUCT } from '../../../state/reducers/storeReducers';
+import { getPopulatedWishlistItems } from '../../selectors';
+
+export function OtpLoginAndWishlistDrawer() {
+  const dispatch = useDispatch();
+  const authOtp = useSelector((state) =&gt; state.myRepository.authOtp);
+  const wishlistItems = useSelector(getPopulatedWishlistItems);
+
+  const [identifierInput, setIdentifierInput] = useState('');
+  const [otpCodeInput, setOtpCodeInput] = useState('');
+
+  const handlePrecheckSubmit = (e) =&gt; {
+    e.preventDefault();
+    if (!identifierInput.trim()) return;
+    dispatch({
+      type: OTP_PRECHECK_TRIGGER,
+      payload: { identifier: identifierInput.trim() },
+    });
+  };
+
+  const handleSelectChannel = (channelType) =&gt; {
+    // Mesmo se o usuário clicar em WhatsApp enquanto SMS ainda está carregando,
+    // o takeLatest cancela automaticamente a requisição anterior!
+    dispatch({
+      type: OTP_REQUEST_TRIGGER,
+      payload: { channel: channelType },
+    });
+  };
+
+  const handleValidateSubmit = (e) =&gt; {
+    e.preventDefault();
+    const cleanCode = otpCodeInput.replace(/\D/g, '');
+    if (cleanCode.length !== 6) return;
+    dispatch({
+      type: OTP_VALIDATE_TRIGGER,
+      payload: { code: cleanCode },
+    });
+  };
+
+  return (
+    &lt;div className="otp-wishlist-panel"&gt;
+      &lt;section className="otp-box" aria-label="Autenticação Rápida OTP"&gt;
+        &lt;h2&gt;Acesso Rápido Sem Senha (OTP)&lt;/h2&gt;
+
+        {authOtp.error &amp;&amp; (
+          &lt;div role="alert" className="otp-box__error"&gt;
+            {authOtp.error}
+          &lt;/div&gt;
+        )}
+
+        {(authOtp.step === 'IDLE' || authOtp.step === 'PRECHECK_LOADING' || authOtp.step === 'ERROR') &amp;&amp; (
+          &lt;form onSubmit={handlePrecheckSubmit}&gt;
+            &lt;label htmlFor="otp-identifier"&gt;CPF ou E-mail:&lt;/label&gt;
+            &lt;input
+              id="otp-identifier"
+              type="text"
+              value={identifierInput}
+              onChange={(e) =&gt; setIdentifierInput(e.target.value)}
+              placeholder="000.000.000-00 ou email@dominio.com"
+              disabled={authOtp.loading}
+            /&gt;
+            &lt;button type="submit" disabled={authOtp.loading || !identifierInput.trim()}&gt;
+              {authOtp.loading ? 'Verificando cadastro...' : 'Continuar'}
+            &lt;/button&gt;
+          &lt;/form&gt;
+        )}
+
+        {(authOtp.step === 'CHANNELS_READY' || authOtp.step === 'SENDING_OTP') &amp;&amp; (
+          &lt;div className="otp-channels"&gt;
+            &lt;p&gt;Onde deseja receber seu código de 6 dígitos?&lt;/p&gt;
+            {authOtp.availableChannels.map((ch) =&gt; (
+              &lt;button
+                key={ch.type}
+                type="button"
+                onClick={() =&gt; handleSelectChannel(ch.type)}
+                className={authOtp.selectedChannel === ch.type ? 'channel-btn--active' : 'channel-btn'}
+              &gt;
+                Enviar por &lt;strong&gt;{ch.label}&lt;/strong&gt; ({ch.masked})
+              &lt;/button&gt;
+            ))}
+          &lt;/div&gt;
+        )}
+
+        {(authOtp.step === 'AWAITING_CODE' || authOtp.step === 'VALIDATING_CODE') &amp;&amp; (
+          &lt;form onSubmit={handleValidateSubmit}&gt;
+            &lt;p&gt;
+              Código enviado via &lt;strong&gt;{authOtp.selectedChannel}&lt;/strong&gt; para{' '}
+              &lt;code&gt;{authOtp.maskedTarget}&lt;/code&gt; (expira em {authOtp.expiresIn}s).
+            &lt;/p&gt;
+            &lt;input
+              type="tel"
+              inputMode="numeric"
+              maxLength={6}
+              value={otpCodeInput}
+              onChange={(e) =&gt; setOtpCodeInput(e.target.value.replace(/\D/g, ''))}
+              placeholder="000000"
+              aria-label="Código de 6 dígitos"
+            /&gt;
+            &lt;button type="submit" disabled={authOtp.loading || otpCodeInput.length !== 6}&gt;
+              {authOtp.loading ? 'Validando...' : 'Confirmar Código'}
+            &lt;/button&gt;
+          &lt;/form&gt;
+        )}
+
+        {authOtp.step === 'AUTHENTICATED' &amp;&amp; (
+          &lt;div className="otp-authenticated" data-testid="otp-auth-success"&gt;
+            &lt;p&gt;
+              Sessão autenticada com sucesso via &lt;strong&gt;{authOtp.selectedChannel}&lt;/strong&gt;!
+            &lt;/p&gt;
+            &lt;button type="button" onClick={() =&gt; dispatch({ type: OTP_RESET_FLOW })}&gt;
+              Sair / Trocar Conta
+            &lt;/button&gt;
+          &lt;/div&gt;
+        )}
+      &lt;/section&gt;
+
+      &lt;aside className="wishlist-drawer" aria-label="Meus Favoritos (Store Normalizada)"&gt;
+        &lt;h3&gt;Meus Favoritos ({wishlistItems.length})&lt;/h3&gt;
+        {wishlistItems.length === 0 ? (
+          &lt;p&gt;Nenhum produto favoritado ainda.&lt;/p&gt;
+        ) : (
+          &lt;ul&gt;
+            {wishlistItems.map((item) =&gt; (
+              &lt;li key={item.productId} className="wishlist-item"&gt;
+                &lt;div&gt;
+                  &lt;strong&gt;{item.displayName}&lt;/strong&gt; ({item.skuDisplayName})
+                  &lt;span&gt;
+                    {' '}
+                    — R$ {item.effectivePrice.toFixed(2)}{' '}
+                    &lt;em&gt;{item.inStock ? '[Em estoque]' : '[Esgotado]'}&lt;/em&gt;
+                  &lt;/span&gt;
+                &lt;/div&gt;
+                &lt;button
+                  type="button"
+                  onClick={() =&gt;
+                    dispatch({
+                      type: WISHLIST_TOGGLE_PRODUCT,
+                      payload: {
+                        productId: item.productId,
+                        preferredSkuId: item.skuId,
+                        timestamp: Date.now(),
+                      },
+                    })
+                  }
+                &gt;
+                  Remover
+                &lt;/button&gt;
+              &lt;/li&gt;
+            ))}
+          &lt;/ul&gt;
+        )}
+      &lt;/aside&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>Checklist de Code Review do Projeto Prático 2:</strong></p>
+            <ol>
+                <li><strong>Prova de Normalização (<code>O(1)</code>):</strong> Favorite a Geladeira (<code>prod101</code>, SKU <code>sku101_110v</code>). Em seguida, despache a action <code>SKU_STOCK_PRICE_UPDATED</code> alterando o preço de <code>sku101_110v</code> de R$ 2.999,00 para R$ 2.699,00. Verifique que tanto a Mini-PDP quanto o Drawer de Favoritos atualizam o preço instantaneamente sem precisar despachar nenhuma action na Wishlist.</li>
+                <li><strong>Prova de Cancelamento Cooperativo (<code>takeLatest</code>):</strong> Na tela de escolha de canais OTP, clique em <em>"Enviar por SMS"</em> e imediatamente clique em <em>"Enviar por WhatsApp"</em>. Confirme no DevTools que a requisição do SMS foi abortada (status <code>(canceled)</code>) e que <code>authOtp.transactionId</code> pertence exclusivamente ao canal WhatsApp.</li>
+                <li><strong>Prova de Roteamento OSF:</strong> Inspecione os headers gerados por <code>createArmazemApiRequest</code> e confirme a presença de <code>x-armazem-method</code> e <code>x-armazem-route: /integracao/otp/...</code> em todas as etapas.</li>
+            </ol>
+        </div>
+    </div>
+</section>

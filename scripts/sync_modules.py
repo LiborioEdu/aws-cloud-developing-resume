@@ -42,6 +42,15 @@ MODULE_TITLES = {
     # React Frontend Development
     "react-modulo-1": "1. Fundamentos do Ecossistema React",
     "react-modulo-2": "2. Componentes, JSX e Interatividade",
+    # E-commerce LAB (Full-Stack Armazém Paraíba)
+    "ecommerce-modulo-1": "1. React 18, Hooks & Componentização para E-commerce",
+    "ecommerce-modulo-2": "2. Estado Global (Redux, Saga) & OSF",
+    "ecommerce-modulo-3": "3. SSR, SEO (JSON-LD), CWV & Jest",
+    "ecommerce-modulo-4": "4. Python Moderno, Pydantic & Pytest",
+    "ecommerce-modulo-5": "5. Django, ORM, DRF & Redis Cache",
+    "ecommerce-modulo-6": "6. Processamento Assíncrono com Celery",
+    "ecommerce-modulo-7": "7. Agendamento e Tarefas Periódicas (Schedule / Celery Beat)",
+    "ecommerce-modulo-8": "8. Streaming de Dados e Eventos em Tempo Real",
 }
 
 
@@ -52,6 +61,7 @@ def main():
     for filename in sorted(os.listdir(MODULES_DIR)):
         match_aws = re.match(r'^modulo-0*(\d+)\.html$', filename)
         match_react = re.match(r'^react-modulo-0*(\d+)\.html$', filename)
+        match_ecommerce = re.match(r'^ecommerce-modulo-0*(\d+)\.html$', filename)
 
         if match_aws:
             mod_num = int(match_aws.group(1))
@@ -61,6 +71,10 @@ def main():
             mod_num = int(match_react.group(1))
             mod_id = f'react-modulo-{mod_num}'
             track = 'react'
+        elif match_ecommerce:
+            mod_num = int(match_ecommerce.group(1))
+            mod_id = f'ecommerce-modulo-{mod_num}'
+            track = 'ecommerce'
         else:
             continue
 

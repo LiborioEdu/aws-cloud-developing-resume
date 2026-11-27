@@ -1,0 +1,1347 @@
+<span class="anchor" id="ecommerce-modulo-4"></span>
+<section data-module-id="ecommerce-modulo-4">
+    <h1>4. Python Moderno &amp; Ferramental de Engenharia: Docker, Tipagem, Concorrência e Testes (Trilha 4)</h1>
+
+    <div class="callout-dica">
+        <p><strong>Contexto Arquitetural da Fase 3 (Início do Back-end <code>integracao-api/</code>):</strong> Após construirmos o Storefront em React 18, Redux-Saga, OSF e SSR nas Trilhas 1 a 3, iniciamos agora a construção do microsserviço de integração que responde às rotas <code>/integracao/*</code>. Antes de acoplar modelos ao framework web (Django/DRF na Trilha 5), um engenheiro sênior constrói o núcleo de domínio puro (<code>core_integracao/</code>): entidades financeiras imutáveis com <code>Decimal</code>, validadores de borda com <strong>Pydantic v2</strong>, clientes HTTP com pool de conexões e retry inteligente via <strong>HTTPX</strong>, agregação paralela de transportadoras com <strong>asyncio</strong> e testes 100% offline com <strong>Pytest</strong> empacotados em <strong>Docker Multi-Stage</strong>.</p>
+    </div>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom4-mod4-1"></span>
+    <h2>1. Módulo 4.1 — Python Profissional e Estruturas de Dados</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que Estruturas de Dados Nativas e Imutabilidade Importam no Back-end de Catálogo e Frete?</strong></h4>
+    <h4>No serviço de integração (<code>integracao-api/</code>), rotinas de sincronização de catálogo e cálculo de frete lidam diariamente com centenas de milhares de registros vindos do ERP corporativo e de tabelas de transportadoras. Três problemas clássicos derrubam serviços Python mal projetados em produção:</h4>
+    <ol>
+        <li><strong>Explosão de Memória RAM ao Processar Catálogos Grandes:</strong> Carregar 100.000 SKUs em listas intermediárias (<code>[transform(row) for row in rows]</code>) aloca centenas de megabytes de uma só vez. O uso de <strong>Generators (<code>yield</code>)</strong> combinados com <strong><code>itertools.islice</code></strong> permite fatiar fluxos de dados em micro-lotes (<em>chunks</em> de 500 ou 2.000 itens) mantendo o consumo de memória constante em <code>O(1)</code>.</li>
+        <li><strong>Erros de Arredondamento Financeiro com <code>float</code> e Mutação Acidental de Cotações:</strong> Em ponto flutuante binário IEEE 754 (<code>float</code>), <code>0.1 + 0.2 == 0.30000000000000004</code> e <code>19.99 * 3</code> pode divergir em 1 centavo entre o cálculo do ERP, o valor exibido na PDP e a cobrança no gateway de pagamento. Além disso, objetos de domínio mutáveis permitem que um middleware ou função auxiliar altere acidentalmente o preço de um SKU em cache.
+            <ul>
+                <li><strong>A Solução de Produção:</strong> Representar todo valor monetário e peso com <strong><code>decimal.Decimal</code></strong> (sempre instanciado a partir de <code>str</code>) e modelar entidades de valor (<em>Value Objects</em>) com <strong><code>@dataclass(frozen=True, slots=True)</code></strong> ou <strong><code>typing.NamedTuple</code></strong>. O parâmetro <code>frozen=True</code> garante imutabilidade estrita (lançando <code>FrozenInstanceError</code> em qualquer tentativa de mutação), enquanto <code>slots=True</code> (Python 3.10+) elimina o dicionário dinâmico <code>__dict__</code> de cada instância, reduzindo o consumo de RAM em <strong>40% a 55%</strong>.</li>
+            </ul>
+        </li>
+        <li><strong>Código Repetitivo de Telemetria e Retentativas (Cross-Cutting Concerns):</strong> Poluir dezenas de funções de negócio com blocos <code>try / except / time.sleep</code> e cálculos de <code>time.perf_counter()</code> dificulta a manutenção. Em Python profissional, isolamos medição de latência e limpeza de recursos em <strong>Context Managers (<code>@contextlib.contextmanager</code>)</strong> e encapsulamos políticas de <em>retry</em> em <strong>Decorators parametrizados preservando metadados com <code>@functools.wraps</code></strong>.</li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Value Objects Imutáveis (<code>frozen=True, slots=True</code>), Batching via <code>islice</code>, <code>defaultdict</code>, Context Manager de Telemetria e Decorator de Retry (<code>core_integracao/domain.py</code>)</strong></h4>
+    <pre><code># ecommerce-lab/integracao-api/core_integracao/domain.py
+from collections import Counter, defaultdict, deque
+from contextlib import contextmanager
+from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
+from functools import wraps
+from itertools import islice
+import logging
+import random
+import time
+from typing import Callable, Iterable, Iterator, NamedTuple, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+T = TypeVar("T")
+
+logger = logging.getLogger("core_integracao.domain")
+
+
+class CepRangeRule(NamedTuple):
+    """
+    Tupla nomeada imutável e ultraleve para regras de faixa de CEP em memória.
+    Ideal para tabelas de contingência com milhares de faixas regionais.
+    """
+    state_uf: str
+    cep_start: str
+    cep_end: str
+    base_cost: Decimal
+    base_days: int
+
+    def matches(self, raw_cep: str) -&gt; bool:
+        clean = "".join(ch for ch in raw_cep if ch.isdigit())
+        return len(clean) == 8 and self.cep_start &lt;= clean &lt;= self.cep_end
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogSkuDomain:
+    """
+    Value Object imutável de SKU do catálogo.
+    - frozen=True: impede mutação acidental após criação (thread-safe e hashable).
+    - slots=True: elimina __dict__ por instância, economizando ~50% de RAM em lotes grandes.
+    """
+    sku_id: str
+    product_id: str
+    name: str
+    weight_kg: Decimal
+    list_price: Decimal
+    sale_price: Decimal
+    stock_quantity: int
+
+    @property
+    def effective_price(self) -&gt; Decimal:
+        if Decimal("0.00") &lt; self.sale_price &lt; self.list_price:
+            return self.sale_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return self.list_price.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    @property
+    def is_available(self) -&gt; bool:
+        return self.stock_quantity &gt; 0 and self.effective_price &gt; Decimal("0.00")
+
+
+@dataclass(frozen=True, slots=True)
+class ShippingOptionDomain:
+    """Resultado imutável e normalizado de uma opção de frete."""
+    carrier_code: str
+    service_name: str
+    freight_value: Decimal
+    delivery_days: int
+    sku_id: str
+    is_free_shipping: bool = False
+
+
+def batched_stream(iterable: Iterable[T], batch_size: int = 500) -&gt; Iterator[tuple[T, ...]]:
+    """
+    Generator que consome qualquer iterável em lotes de tamanho fixo (`batch_size`)
+    usando itertools.islice, mantendo uso de memória RAM constante O(1).
+    """
+    if batch_size &lt; 1:
+        raise ValueError("batch_size deve ser maior ou igual a 1.")
+    iterator = iter(iterable)
+    while chunk := tuple(islice(iterator, batch_size)):
+        yield chunk
+
+
+def group_available_skus_by_product(
+    skus: Iterable[CatalogSkuDomain],
+) -&gt; dict[str, list[CatalogSkuDomain]]:
+    """
+    Agrupa SKUs disponíveis por product_id em uma única passagem O(N) com defaultdict.
+    """
+    grouped: dict[str, list[CatalogSkuDomain]] = defaultdict(list)
+    for sku in skus:
+        if sku.is_available:
+            grouped[sku.product_id].append(sku)
+    return dict(grouped)
+
+
+@contextmanager
+def telemetry_span(operation: str, context_tags: dict[str, str] | None = None) -&gt; Iterator[dict[str, float]]:
+    """
+    Context Manager que mede o tempo de execução com alta precisão (time.perf_counter)
+    e garante emissão do log no bloco finally mesmo se ocorrer uma exceção.
+    """
+    span_data = {"elapsed_ms": 0.0}
+    start_ts = time.perf_counter()
+    outcome = "success"
+    try:
+        yield span_data
+    except Exception:
+        outcome = "error"
+        raise
+    finally:
+        elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
+        span_data["elapsed_ms"] = round(elapsed_ms, 2)
+        logger.info(
+            "integration_span op=%s outcome=%s elapsed_ms=%.2f tags=%s",
+            operation,
+            outcome,
+            elapsed_ms,
+            context_tags or {},
+        )
+
+
+def retry_with_exponential_backoff(
+    max_attempts: int = 3,
+    base_delay_sec: float = 0.15,
+    max_delay_sec: float = 2.0,
+    jitter: bool = True,
+    retry_on: tuple[type[BaseException], ...] = (TimeoutError, ConnectionError),
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -&gt; Callable[[Callable[P, R]], Callable[P, R]]:
+    """
+    Decorator parametrizado de produção:
+    - Usa @functools.wraps(func) para preservar __name__, __doc__ e type hints.
+    - Calcula backoff exponencial com jitter para evitar Thundering Herd na transportadora.
+    - Permite injeção de `sleep_fn` para testes unitários instantâneos no Pytest.
+    """
+    if max_attempts &lt; 1:
+        raise ValueError("max_attempts deve ser &gt;= 1.")
+
+    def decorator(func: Callable[P, R]) -&gt; Callable[P, R]:
+        @wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -&gt; R:
+            last_exc: BaseException | None = None
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    with telemetry_span(func.__name__, {"attempt": str(attempt)}):
+                        return func(*args, **kwargs)
+                except retry_on as exc:
+                    last_exc = exc
+                    if attempt &gt;= max_attempts:
+                        logger.error(
+                            "retry_exhausted fn=%s attempts=%d err=%s",
+                            func.__name__,
+                            attempt,
+                            exc,
+                        )
+                        raise
+
+                    exp_delay = min(max_delay_sec, base_delay_sec * (2 ** (attempt - 1)))
+                    actual_delay = (
+                        random.uniform(exp_delay * 0.5, exp_delay) if jitter else exp_delay
+                    )
+                    logger.warning(
+                        "retry_scheduled fn=%s attempt=%d/%d wait_sec=%.3f err=%s",
+                        func.__name__,
+                        attempt,
+                        max_attempts,
+                        actual_delay,
+                        exc,
+                    )
+                    sleep_fn(actual_delay)
+
+            assert last_exc is not None
+            raise last_exc
+
+        return wrapper
+
+    return decorator</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 4.1:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Usar <code>float</code> para Preço ou Frete (<code>Decimal(29.90)</code> vs. <code>Decimal("29.90")</code>):</strong> Mesmo ao usar <code>Decimal</code>, nunca passe um <code>float</code> no construtor: <code>Decimal(29.90)</code> produz <code>Decimal('29.89999999999999857891452847979962825775146484375')</code>! Sempre converta a partir de <code>str</code>: <code>Decimal("29.90")</code>.</li>
+            <li><strong>Pitfall 2 — Exaustão Silenciosa de Generators:</strong> Diferente de uma <code>list</code> ou <code>tuple</code>, um <code>Generator</code> / <code>Iterator</code> só pode ser percorrido <strong>uma única vez</strong>. Se você passar um generator para <code>total = sum(x.price for x in gen)</code> e na linha seguinte fizer <code>for x in gen:</code>, o segundo loop rodará <strong>zero vezes</strong> silenciosamente porque o iterador já chegou ao fim (<code>StopIteration</code>).</li>
+            <li><strong>Pitfall 3 — Argumentos Padrão Mutáveis (<code>def aggregate_quotes(options: list = [])</code>) e Falta de <code>@functools.wraps</code>:</strong> Em Python, argumentos padrão são avaliados uma única vez quando o módulo é importado. Uma lista padrão mutável acumulará cotações de clientes anteriores na memória do worker! E um decorator sem <code>@wraps(func)</code> apaga o nome e a assinatura da função original, quebrando logs e introspecção de tipos.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Estruturas de Dados e Primitivas Python no Domínio de E-commerce</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Primitiva Python 3.12</th>
+                <th>Pegada de Memória e Complexidade</th>
+                <th>Mutabilidade</th>
+                <th>Caso de Uso Real em <code>integracao-api/</code></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>@dataclass(frozen=True, slots=True)</code></strong></td>
+                <td>~45% menor que classe padrão (<code>__slots__</code>), acesso <code>O(1)</code></td>
+                <td><strong>Imutável</strong> (<code>FrozenInstanceError</code>)</td>
+                <td>Entidades de domínio (<code>CatalogSkuDomain</code>, <code>ShippingOptionDomain</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>typing.NamedTuple</code></strong></td>
+                <td>Baseada em <code>tuple</code> C-level (mínimo overhead de RAM)</td>
+                <td><strong>Imutável</strong> e indexável</td>
+                <td>Regras compactas em memória (<code>CepRangeRule</code>, coordenadas de loja)</td>
+            </tr>
+            <tr>
+                <td><strong><code>Generator</code> (<code>yield</code>) + <code>itertools.islice</code></strong></td>
+                <td><strong><code>O(1)</code> em RAM</strong> (avaliação preguiçosa item a item / lote a lote)</td>
+                <td>Iterador de passagem única</td>
+                <td>Processamento e exportação de catálogos de 100.000 produtos sem OOM</td>
+            </tr>
+            <tr>
+                <td><strong><code>collections.defaultdict(list)</code></strong></td>
+                <td>Agrupamento hash table em <strong><code>O(N)</code></strong></td>
+                <td>Mutável durante construção</td>
+                <td>Agrupar SKUs por <code>product_id</code> ou pedidos por <code>carrier_code</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>collections.deque(maxlen=N)</code></strong></td>
+                <td>Inserção/remoção <code>O(1)</code> nas duas pontas com teto fixo de RAM</td>
+                <td>Mutável (Ring Buffer)</td>
+                <td>Janela deslizante das últimas <code>N</code> latências de resposta de uma transportadora</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/integracao-api/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/core_integracao/domain.py</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Criar o pacote base <code>core_integracao/</code> com os modelos imutáveis <code>CatalogSkuDomain</code>, <code>ShippingOptionDomain</code> e <code>CepRangeRule</code> utilizando <code>Decimal</code>.</li>
+                <li>Implementar o gerador de lotes <code>batched_stream</code>, o context manager <code>telemetry_span</code> e o decorator parametrizado <code>retry_with_exponential_backoff</code>.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom4-mod4-2"></span>
+    <h2>2. Módulo 4.2 — Type Hints, Validação com Pydantic v2 e Consumo HTTP Resiliente</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>O Problema Real: Payloads Sujos de ERPs e Transportadoras + Esgotamento de Conexões HTTP:</strong></h4>
+    <h4>Quando o back-end de integração consulta APIs externas de transportadoras ou tabelas de legado do ERP, duas falhas ocorrem constantemente em produção:</h4>
+    <ol>
+        <li><strong>Inconsistência Crônica de Payloads ("Dados Sujos"):</strong>
+            <ul>
+                <li>Uma transportadora retorna <code>"freight_value": "0.00"</code> ou <code>""</code> (string vazia) ou <code>"null"</code> ou <code>"R$ 49,90"</code> quando o frete é grátis ou promocional;</li>
+                <li>O campo <code>"service_name"</code> vem como <code>None</code> ou <code>"   "</code> (apenas espaços);</li>
+                <li>O prazo <code>"delivery_days"</code> vem como string <code>"05"</code> ou, em caso de erro interno da transportadora, vem como <code>0</code> ou <code>-1</code>.</li>
+            </ul>
+            Se esse dicionário bruto for repassado diretamente para o Storefront ou salvo no cache Redis, a PDP quebrará ao tentar formatar o preço ou exibirá <em>"Entrega em -1 dias úteis"</em>.
+        </li>
+        <li><strong>Travamento de Workers por Falta de Timeout e Sem Connection Pooling:</strong>
+            <ul>
+                <li>Chamar <code>requests.post(url)</code> sem definir <code>timeout=</code> faz o Python aguardar indefinidamente caso o firewall da transportadora drope pacotes TCP; em poucos segundos, todas as threads do servidor ficam bloqueadas aguardando resposta.</li>
+                <li>Criar uma nova conexão HTTP a cada cotação (sem reutilizar <code>httpx.Client</code> ou <code>requests.Session</code>) força um novo handshake TCP + negociação TLS (~150ms extras por chamada) e esgota as portas efêmeras do container sob tráfego intenso.</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h4><strong>A Solução com Pydantic v2 + <code>httpx.Client</code> Resiliente:</strong></h4>
+    <ul>
+        <li><strong>Sanitização na Borda com Pydantic v2 (<code>@field_validator(mode="before")</code> e <code>@model_validator(mode="after")</code>):</strong> Validamos e limpamos o payload no exato momento em que ele entra no sistema. Campos sujos como <code>"0.00"</code>, <code>""</code> ou <code>None</code> em valores monetários são convertidos com segurança para <code>Decimal("0.00")</code> (ativando <code>is_free_shipping = True</code>), nomes de serviço vazios assumem o fallback <code>"Entrega Padrão"</code>, e prazos inválidos (<code>&lt;= 0</code>) são rejeitados imediatamente com <code>ValidationError</code>.</li>
+        <li><strong>Semântica Estrita de Retry HTTP:</strong> O cliente HTTP diferencia <strong>erros transitórios</strong> (Timeouts de socket, <code>502 Bad Gateway</code>, <code>503 Service Unavailable</code>, <code>504 Gateway Timeout</code>, <code>429 Too Many Requests</code> — que acionam o decorator de <em>retry com backoff</em>) de <strong>erros permanentes de contrato</strong> (<code>400 Bad Request</code>, <code>404 Not Found</code>, <code>422 Unprocessable Entity</code> — que falham imediatamente sem desperdiçar retentativas).</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Schemas Pydantic v2 Sanitizadores (<code>core_integracao/schemas.py</code>) e Cliente HTTP Resiliente (<code>core_integracao/http_client.py</code>)</strong></h4>
+    <pre><code># 1. ecommerce-lab/integracao-api/core_integracao/schemas.py
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import re
+from typing import Any, Protocol
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+NON_DIGITS_RE = re.compile(r"\D+")
+
+
+def sanitize_dirty_monetary(raw_value: Any, field_name: str = "valor") -&gt; Decimal:
+    """
+    Converte payloads financeiros sujos ('0.00', '', '   ', 'null', None, 'R$ 1.249,90', 49.9)
+    em Decimal exato com 2 casas decimais.
+    """
+    if raw_value is None or isinstance(raw_value, bool):
+        return Decimal("0.00")
+    if isinstance(raw_value, Decimal):
+        return raw_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if isinstance(raw_value, (int, float)):
+        return Decimal(str(raw_value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if isinstance(raw_value, str):
+        cleaned = raw_value.strip()
+        if not cleaned or cleaned.lower() in ("null", "none", "n/a", "-"):
+            return Decimal("0.00")
+        cleaned = cleaned.replace("R$", "").replace(" ", "")
+        # Suporta formato pt-BR ('1.234,56') e formato US ('1234.56')
+        if "," in cleaned and "." in cleaned:
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        elif "," in cleaned:
+            cleaned = cleaned.replace(",", ".")
+        try:
+            return Decimal(cleaned).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        except InvalidOperation as exc:
+            raise ValueError(f"Valor monetário inválido para {field_name}: {raw_value!r}") from exc
+    raise ValueError(f"Tipo não suportado para {field_name}: {type(raw_value).__name__}")
+
+
+class FreightQuoteRequestSchema(BaseModel):
+    """Contrato estrito de entrada para solicitação de cálculo de frete."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+    cep: str
+    sku_id: str = Field(min_length=1, max_length=64)
+    quantity: int = Field(default=1, ge=1, le=999)
+    unit_weight_kg: Decimal = Field(default=Decimal("1.00"), gt=Decimal("0.00"))
+    unit_price: Decimal = Field(gt=Decimal("0.00"))
+
+    @field_validator("cep", mode="before")
+    @classmethod
+    def validate_and_clean_cep(cls, v: Any) -&gt; str:
+        if v is None:
+            raise ValueError("CEP é obrigatório.")
+        digits = NON_DIGITS_RE.sub("", str(v))
+        if len(digits) != 8 or digits == "00000000":
+            raise ValueError(f"CEP inválido: {v!r}. Informe 8 dígitos numéricos válidos.")
+        return digits
+
+    @field_validator("unit_weight_kg", "unit_price", mode="before")
+    @classmethod
+    def clean_decimals(cls, v: Any) -&gt; Decimal:
+        return sanitize_dirty_monetary(v)
+
+
+class ExternalCarrierQuoteResponseSchema(BaseModel):
+    """
+    Contrato de saída que sanitiza payloads sujos retornados por transportadoras e ERP.
+    """
+    model_config = ConfigDict(str_strip_whitespace=True, extra="ignore")
+
+    carrier_code: str = Field(min_length=2)
+    service_name: str = Field(default="Entrega Padrão")
+    freight_value: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"))
+    delivery_days: int = Field(ge=1, le=120)
+    is_free_shipping: bool = False
+
+    @field_validator("carrier_code", mode="before")
+    @classmethod
+    def clean_carrier_code(cls, v: Any) -&gt; str:
+        if v is None or not str(v).strip():
+            raise ValueError("carrier_code não pode ser vazio.")
+        return str(v).strip().upper()
+
+    @field_validator("service_name", mode="before")
+    @classmethod
+    def clean_service_name(cls, v: Any) -&gt; str:
+        if v is None:
+            return "Entrega Padrão"
+        text = str(v).strip()
+        if not text or text.lower() in ("null", "none"):
+            return "Entrega Padrão"
+        return text
+
+    @field_validator("freight_value", mode="before")
+    @classmethod
+    def clean_freight_value(cls, v: Any) -&gt; Decimal:
+        val = sanitize_dirty_monetary(v, "freight_value")
+        if val &lt; Decimal("0.00"):
+            raise ValueError("freight_value não pode ser negativo.")
+        return val
+
+    @field_validator("delivery_days", mode="before")
+    @classmethod
+    def clean_delivery_days(cls, v: Any) -&gt; int:
+        if v is None or (isinstance(v, str) and not v.strip()):
+            raise ValueError("delivery_days ausente.")
+        try:
+            days = int(str(v).strip())
+        except ValueError as exc:
+            raise ValueError(f"Prazo de entrega inválido: {v!r}") from exc
+        if days &lt; 1:
+            raise ValueError("delivery_days deve ser &gt;= 1 dia útil.")
+        return days
+
+    @model_validator(mode="after")
+    def compute_free_shipping_flag(self) -&gt; "ExternalCarrierQuoteResponseSchema":
+        if self.freight_value == Decimal("0.00"):
+            self.is_free_shipping = True
+        return self
+
+
+class CarrierClientProtocol(Protocol):
+    """Protocolo (Structural Subtyping) para desacoplar o domínio do driver HTTP."""
+    def quote_shipping(
+        self, request_data: FreightQuoteRequestSchema
+    ) -&gt; list[ExternalCarrierQuoteResponseSchema]:
+        ...</code></pre>
+
+    <pre><code># 2. ecommerce-lab/integracao-api/core_integracao/http_client.py
+from typing import Callable
+import httpx
+from .domain import retry_with_exponential_backoff
+from .schemas import ExternalCarrierQuoteResponseSchema, FreightQuoteRequestSchema
+
+RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
+
+
+class TransientCarrierError(ConnectionError):
+    """Erro transitório de rede ou HTTP 502/503/504/429 elegível para retry."""
+
+
+class PermanentCarrierError(RuntimeError):
+    """Erro definitivo de contrato (HTTP 400/401/404/422) que NÃO deve sofrer retry."""
+
+
+class ResilientCarrierHttpClient:
+    """
+    Cliente HTTP de produção baseado em httpx.Client:
+    - Mantém Connection Pool persistente (Keep-Alive) para evitar handshakes TCP/TLS repetidos.
+    - Aplica timeouts explícitos de conexão (0.6s) e leitura (1.5s).
+    - Executa retry com backoff exponencial somente em falhas transitórias.
+    """
+
+    def __init__(
+        self,
+        base_url: str,
+        api_key: str = "",
+        connect_timeout: float = 0.6,
+        read_timeout: float = 1.5,
+        max_connections: int = 50,
+        max_keepalive: int = 20,
+        transport: httpx.BaseTransport | None = None,
+        sleep_fn: Callable[[float], None] | None = None,
+    ) -&gt; None:
+        self._client = httpx.Client(
+            base_url=base_url,
+            timeout=httpx.Timeout(
+                timeout=read_timeout,
+                connect=connect_timeout,
+                read=read_timeout,
+                write=1.0,
+                pool=0.5,
+            ),
+            limits=httpx.Limits(
+                max_connections=max_connections,
+                max_keepalive_connections=max_keepalive,
+                keepalive_expiry=30.0,
+            ),
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+                "User-Agent": "ArmazemParaiba-IntegracaoAPI/1.0",
+                **({"X-Api-Key": api_key} if api_key else {}),
+            },
+            transport=transport,
+        )
+        self._sleep_fn = sleep_fn
+
+    def quote_shipping(
+        self, request_data: FreightQuoteRequestSchema
+    ) -&gt; list[ExternalCarrierQuoteResponseSchema]:
+        retry_decorator = retry_with_exponential_backoff(
+            max_attempts=3,
+            base_delay_sec=0.15,
+            jitter=False,
+            retry_on=(TransientCarrierError,),
+            **({"sleep_fn": self._sleep_fn} if self._sleep_fn else {}),
+        )
+        return retry_decorator(self._execute_http_post)(request_data)
+
+    def _execute_http_post(
+        self, request_data: FreightQuoteRequestSchema
+    ) -&gt; list[ExternalCarrierQuoteResponseSchema]:
+        try:
+            response = self._client.post(
+                "/v1/shipping/quotes",
+                json={
+                    "cep": request_data.cep,
+                    "sku_id": request_data.sku_id,
+                    "quantity": request_data.quantity,
+                    "weight_kg": str(request_data.unit_weight_kg),
+                    "price": str(request_data.unit_price),
+                },
+            )
+        except (httpx.TimeoutException, httpx.NetworkError) as exc:
+            raise TransientCarrierError(f"Timeout ou erro de rede na transportadora: {exc}") from exc
+
+        if response.status_code in RETRYABLE_STATUS_CODES:
+            raise TransientCarrierError(
+                f"Falha transitória HTTP {response.status_code} na transportadora."
+            )
+
+        if response.status_code &gt;= 400:
+            raise PermanentCarrierError(
+                f"Erro definitivo HTTP {response.status_code}: {response.text}"
+            )
+
+        payload = response.json()
+        raw_quotes = payload.get("quotes", payload) if isinstance(payload, dict) else payload
+        if not isinstance(raw_quotes, list):
+            raise PermanentCarrierError("Payload inválido: campo 'quotes' não é uma lista.")
+
+        return [ExternalCarrierQuoteResponseSchema.model_validate(item) for item in raw_quotes]
+
+    def close(self) -&gt; None:
+        self._client.close()
+
+    def __enter__(self) -&gt; "ResilientCarrierHttpClient":
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb) -&gt; None:
+        self.close()</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 4.2:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Instanciar <code>httpx.Client()</code> ou chamar <code>httpx.post()</code> / <code>requests.post()</code> solto dentro da função de requisição:</strong> Cada chamada top-level cria e destrói um pool de conexões do zero, desperdiçando ~150ms em novo handshake TCP + TLS e podendo causar exaustão de sockets (<code>Cannot assign requested address</code>) em picos de Black Friday. Mantenha o cliente instanciado com pool compartilhado ou gerenciado por ciclo de vida.</li>
+            <li><strong>Pitfall 2 — Aplicar Retry indiscriminado em qualquer <code>Exception</code> ou em <code>HTTP 400 / 404 / 422</code>:</strong> Erros 4xx (exceto 408 e 429) indicam que o payload enviado foi rejeitado pela regra de negócio da transportadora. Repetir a mesma chamada 3 vezes só triplica o tempo de resposta da PDP para devolver o mesmo erro!</li>
+            <li><strong>Pitfall 3 — Misturar sintaxe depreciada do Pydantic v1 no Pydantic v2:</strong> No Pydantic v2 (motor em Rust), use sempre <code>model_config = ConfigDict(...)</code> em vez de <code>class Config:</code>, <code>@field_validator(..., mode="before")</code> em vez de <code>@validator(..., pre=True)</code>, <code>Model.model_validate(data)</code> em vez de <code>Model.parse_obj(data)</code> e <code>model.model_dump()</code> em vez de <code>model.dict()</code>.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Tratamento de Respostas e Falhas no Cliente Integrador HTTP</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Cenário / Código HTTP</th>
+                <th>Classificação Arquitetural</th>
+                <th>Ação do Cliente (<code>ResilientCarrierHttpClient</code>)</th>
+                <th>Impacto para o Usuário na PDP</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>HTTP <code>200 OK</code> com <code>"freight_value": "0.00"</code> e <code>"service_name": ""</code></strong></td>
+                <td>Sucesso com Payload Sujo</td>
+                <td>Sanitiza no Pydantic v2 para <code>Decimal("0.00")</code>, <code>is_free_shipping=True</code> e <code>"Entrega Padrão"</code></td>
+                <td>Exibe opção de <strong>Frete Grátis</strong> limpa e formatada</td>
+            </tr>
+            <tr>
+                <td><strong>HTTP <code>502</code>, <code>503</code>, <code>504</code>, <code>429</code> ou <code>ReadTimeout</code></strong></td>
+                <td><strong>Falha Transitória (<code>TransientCarrierError</code>)</strong></td>
+                <td>Aciona retry automático (até 3x) com backoff exponencial (<code>0.15s</code> &rarr; <code>0.30s</code>)</td>
+                <td>Recupera a cotação de forma transparente se a rede oscilar</td>
+            </tr>
+            <tr>
+                <td><strong>HTTP <code>400 Bad Request</code> / <code>422 Unprocessable</code></strong></td>
+                <td><strong>Falha Definitiva (<code>PermanentCarrierError</code>)</strong></td>
+                <td><strong>Zero Retries</strong> (aborta na 1ª tentativa e registra log de contrato)</td>
+                <td>Resposta rápida sem travar o worker com retentativas inúteis</td>
+            </tr>
+            <tr>
+                <td><strong>HTTP <code>200 OK</code> com <code>"delivery_days": 0</code> ou <code>freight_value: "-10"</code></strong></td>
+                <td>Violação de Invariante de Domínio</td>
+                <td>Lança <code>pydantic.ValidationError</code> na borda antes de poluir o cache Redis</td>
+                <td>Impede que prazos impossíveis ou preços negativos cheguem à vitrine</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/integracao-api/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/core_integracao/schemas.py</code> e <code>core_integracao/http_client.py</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar os schemas <code>FreightQuoteRequestSchema</code> e <code>ExternalCarrierQuoteResponseSchema</code> no Pydantic v2 tratando <code>"0.00"</code>, strings vazias, nulos e valores em formato <code>"R$ 49,90"</code>.</li>
+                <li>Implementar o <code>ResilientCarrierHttpClient</code> com <code>httpx.Client</code>, pool de conexões, timeouts de conexão/leitura e retry restrito a <code>TransientCarrierError</code>.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom4-mod4-3"></span>
+    <h2>3. Módulo 4.3 — Concorrência e Assincronismo em Python: <code>threading</code> vs. <code>multiprocessing</code> vs. <code>asyncio</code></h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>O Problema Real: O Efeito "Fila Indiana" ao Consultar 4 Transportadoras na PDP:</strong></h4>
+    <h4>Quando o cliente digita seu CEP na PDP do Armazém Paraíba, o serviço de integração precisa consultar <strong>4 provedores distintos</strong> para montar o cardápio de entrega:</h4>
+    <ol>
+        <li>Frota Própria Armazém Paraíba / Retirada em Loja;</li>
+        <li>Correios (SEDEX / PAC);</li>
+        <li>Transportadora Rodoviária A (ex.: Jadlog);</li>
+        <li>Transportadora de Carga Pesada B (ex.: Braspress — para Geladeiras e Fogões).</li>
+    </ol>
+
+    <h4>Se o back-end consultar essas 4 APIs <strong>sequencialmente (de forma síncrona)</strong> e a Transportadora B estiver passando por instabilidade (demorando <code>4.0s</code> para dar timeout), o tempo total de resposta da PDP será a <strong>soma das latências</strong>:</h4>
+    <pre><code>T_total = 0.15s + 0.25s + 0.30s + 4.00s = 4.70 segundos!</code></pre>
+    <h4>Pior: se uma única transportadora falhar e lançar uma exceção não isolada, o cliente recebe erro 500 e não vê nem mesmo a opção de Frota Própria que respondeu em <code>150ms</code>!</h4>
+
+    <h4><strong>Escolhendo o Modelo Certo de Concorrência em Python (<code>threading</code> vs. <code>multiprocessing</code> vs. <code>asyncio</code>):</strong></h4>
+    <h4>Para paralelizar trabalho em Python, é indispensável compreender o papel do <strong>GIL (Global Interpreter Lock)</strong> e a natureza da carga:</h4>
+    <ul>
+        <li><strong><code>asyncio</code> (<code>async</code> / <code>await</code>, Event Loop Cooperativo Single-Thread):</strong> É o padrão ouro para <strong>alta concorrência I/O-bound</strong> (chamadas HTTP para múltiplas transportadoras, queries assíncronas, Redis, Server-Sent Events e WebSockets). Uma única thread do sistema operacional gerencia milhares de tasks concorrentes com custo de memória irrisório (~2KB por task) e controle cirúrgico de cancelamento (<code>asyncio.wait</code> com <code>timeout</code> global).</li>
+        <li><strong><code>threading</code> (<code>ThreadPoolExecutor</code>):</strong> Útil quando somos obrigados a chamar bibliotecas de I/O síncronas legadas (ex.: um cliente SOAP antigo ou SDK sem suporte <code>async</code>). As threads do SO liberam o GIL durante operações de socket de rede, mas consomem muito mais memória (~8MB de stack por thread) e não possuem cancelamento cooperativo nativo como o <code>asyncio</code>.</li>
+        <li><strong><code>multiprocessing</code> (<code>ProcessPoolExecutor</code>):</strong> Cria processos independentes do sistema operacional, cada um com seu próprio interpretador Python e seu próprio GIL. É a escolha obrigatória para cargas <strong>CPU-bound</strong> (processamento pesado de imagens de catálogo, geração de relatórios criptografados ou parsing massivo em CPU), mas nunca deve ser usado para simples chamadas HTTP de rede devido ao alto custo de IPC (serialização <code>pickle</code> entre processos) e memória RAM.</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Cotação Paralela em Múltiplas Transportadoras com Timeout Global e Degradação Graciosa (<code>core_integracao/async_aggregator.py</code>)</strong></h4>
+    <pre><code># ecommerce-lab/integracao-api/core_integracao/async_aggregator.py
+import asyncio
+import logging
+import httpx
+from .schemas import ExternalCarrierQuoteResponseSchema, FreightQuoteRequestSchema
+
+logger = logging.getLogger("core_integracao.async_aggregator")
+
+
+async def _fetch_single_carrier_async(
+    client: httpx.AsyncClient,
+    carrier_id: str,
+    endpoint_url: str,
+    request_data: FreightQuoteRequestSchema,
+) -&gt; list[ExternalCarrierQuoteResponseSchema]:
+    """Consulta uma única transportadora de forma assíncrona e valida o retorno via Pydantic v2."""
+    response = await client.post(
+        endpoint_url,
+        json={
+            "cep": request_data.cep,
+            "sku_id": request_data.sku_id,
+            "quantity": request_data.quantity,
+            "weight_kg": str(request_data.unit_weight_kg),
+            "price": str(request_data.unit_price),
+        },
+    )
+    response.raise_for_status()
+    data = response.json()
+    raw_list = data.get("quotes", data) if isinstance(data, dict) else data
+    return [ExternalCarrierQuoteResponseSchema.model_validate(item) for item in raw_list]
+
+
+async def quote_carriers_parallel_with_sla(
+    carrier_endpoints: dict[str, str],
+    request_data: FreightQuoteRequestSchema,
+    global_timeout_sec: float = 1.2,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -&gt; list[ExternalCarrierQuoteResponseSchema]:
+    """
+    Orquestrador Assíncrono de Frete para a PDP:
+    1. Dispara cotações para todas as transportadoras em paralelo no instante t=0.
+    2. Impõe um SLA máximo global (`global_timeout_sec`, ex.: 1.2s).
+    3. Cancela limpa e cooperativamente qualquer transportadora que estourar o SLA,
+       preservando e retornando as respostas das transportadoras rápidas (Graceful Degradation).
+    4. Ordena o resultado final determinísticamente por (menor valor, menor prazo).
+    """
+    if not carrier_endpoints:
+        return []
+
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(global_timeout_sec),
+        limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+        transport=transport,
+    ) as client:
+        tasks_map: dict[asyncio.Task, str] = {
+            asyncio.create_task(
+                _fetch_single_carrier_async(client, carrier_id, url, request_data),
+                name=f"carrier_quote_{carrier_id}",
+            ): carrier_id
+            for carrier_id, url in carrier_endpoints.items()
+        }
+
+        # Aguarda todas terminarem OU o relógio atingir global_timeout_sec
+        done, pending = await asyncio.wait(
+            tasks_map.keys(),
+            timeout=global_timeout_sec,
+            return_when=asyncio.ALL_COMPLETED,
+        )
+
+        # Cancela todas as tasks que estouraram o timeout global
+        for slow_task in pending:
+            carrier_id = tasks_map[slow_task]
+            logger.warning(
+                "carrier_sla_timeout_cancelled carrier=%s timeout_sec=%.2f",
+                carrier_id,
+                global_timeout_sec,
+            )
+            slow_task.cancel()
+
+        # CRÍTICO: Aguardar a conclusão do cancelamento antes de fechar o AsyncClient
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+        valid_options: list[ExternalCarrierQuoteResponseSchema] = []
+        for completed_task in done:
+            carrier_id = tasks_map[completed_task]
+            if completed_task.cancelled():
+                continue
+            exc = completed_task.exception()
+            if exc is not None:
+                logger.warning("carrier_quote_error_isolated carrier=%s err=%s", carrier_id, exc)
+                continue
+            valid_options.extend(completed_task.result())
+
+        # Ordena por menor preço de frete e, em caso de empate, por menor prazo em dias
+        valid_options.sort(key=lambda opt: (opt.freight_value, opt.delivery_days))
+        return valid_options</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 4.3:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Chamar código bloqueante síncrono (<code>time.sleep()</code> ou <code>requests.post()</code>) dentro de uma função <code>async def</code>:</strong> O Event Loop do <code>asyncio</code> roda em uma única thread. Se qualquer corrotina chamar <code>time.sleep(2)</code> ou <code>requests.post()</code> em vez de <code>await asyncio.sleep(2)</code> e <code>await async_client.post()</code>, o Event Loop inteiro congela e <strong>nenhuma outra requisição concorrente avança</strong> durante aqueles 2 segundos!</li>
+            <li><strong>Pitfall 2 — Usar <code>asyncio.gather(*tasks)</code> puro sem isolamento de timeout por task:</strong> Se você envolver <code>await asyncio.wait_for(asyncio.gather(*tasks), timeout=1.2)</code> e apenas 1 das 4 transportadoras demorar 1.3s, o <code>wait_for</code> cancela o <code>gather</code> inteiro e <strong>joga fora as respostas das 3 transportadoras que já haviam respondido em 200ms</strong>! Use <code>asyncio.wait(tasks, timeout=global_timeout_sec)</code> para separar o conjunto <code>done</code> (aproveitado) do conjunto <code>pending</code> (cancelado).</li>
+            <li><strong>Pitfall 3 — Esquecer de drenar tasks canceladas (<code>await asyncio.gather(*pending, return_exceptions=True)</code>) antes de sair do bloco <code>async with httpx.AsyncClient()</code>:</strong> Chamar <code>task.cancel()</code> apenas agenda a injeção de <code>CancelledError</code>. Se o bloco <code>async with</code> fechar o pool de conexões antes de o Event Loop processar o encerramento das tasks canceladas, ocorrem vazamentos de recursos e warnings de runtime.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: <code>asyncio</code> vs. <code>threading</code> vs. <code>multiprocessing</code> em Python 3.12</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Arquitetural</th>
+                <th><code>asyncio</code> (<code>async</code> / <code>await</code>)</th>
+                <th><code>threading</code> (<code>ThreadPoolExecutor</code>)</th>
+                <th><code>multiprocessing</code> (<code>ProcessPoolExecutor</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Tipo de Carga Ideal</strong></td>
+                <td><strong>I/O-Bound de Alta Concorrência</strong> (HTTP, Redis, SSE, WebSockets)</td>
+                <td><strong>I/O-Bound Legado / Síncrono</strong> (drivers sem suporte <code>async</code>)</td>
+                <td><strong>CPU-Bound Pesado</strong> (cálculo intensivo, compressão, imagens)</td>
+            </tr>
+            <tr>
+                <td><strong>Relação com o GIL</strong></td>
+                <td>Single-thread cooperativo (cede a CPU em todo <code>await</code>)</td>
+                <td>Compartilha 1 GIL (libera o GIL apenas em syscalls C de I/O)</td>
+                <td><strong>Contorna o GIL</strong> (1 processo e 1 GIL independente por core)</td>
+            </tr>
+            <tr>
+                <td><strong>Overhead de Memória por Unidade</strong></td>
+                <td><strong>Ultraleve</strong> (~2 KB por <code>Task</code> / corrotina)</td>
+                <td>Médio (~8 MB de stack virtual por Thread do SO)</td>
+                <td><strong>Alto</strong> (~30 MB a 80 MB por processo Python clonado)</td>
+            </tr>
+            <tr>
+                <td><strong>Cancelamento de Tarefas Lentas</strong></td>
+                <td><strong>Nativo e Imediato</strong> (<code>task.cancel()</code> + <code>asyncio.wait</code>)</td>
+                <td>Difícil (uma thread bloqueada em syscall não pode ser morta com segurança)</td>
+                <td>Pesado (<code>process.terminate()</code> mata o processo worker inteiro)</td>
+            </tr>
+            <tr>
+                <td><strong>Aplicação no E-commerce LAB</strong></td>
+                <td>Cotação paralela de transportadoras com SLA de <code>1.2s</code> e endpoints SSE/Channels</td>
+                <td>Wrapper para bibliotecas síncronas antigas via <code>asyncio.to_thread</code></td>
+                <td>Processamento pesado em lote fora do ciclo HTTP</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/integracao-api/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/core_integracao/async_aggregator.py</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar o agregador assíncrono <code>quote_carriers_parallel_with_sla</code> utilizando <code>httpx.AsyncClient</code> e <code>asyncio.wait</code>.</li>
+                <li>Garantir degradação graciosa: se uma transportadora estourar o timeout global de <code>1.2s</code> ou retornar erro 500, ela é cancelada/isolada e o agregador retorna as demais transportadoras ordenadas por menor preço e prazo.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom4-mod4-4"></span>
+    <h2>4. Módulo 4.4 — Testes com Pytest e Ambiente com Docker Compose</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que Testes de Integração Nunca Devem Bater na Rede Real durante o CI/CD?</strong></h4>
+    <h4>Um erro grave em projetos de back-end é escrever testes automatizados que fazem chamadas reais para o ambiente de homologação dos Correios ou do ERP:</h4>
+    <ul>
+        <li>Quando o servidor de homologação da transportadora cai, o pipeline de deploy do e-commerce trava;</li>
+        <li>Testar 3 tentativas de <em>retry</em> com <code>time.sleep()</code> real faz cada teste demorar vários segundos;</li>
+        <li>É impossível reproduzir de forma determinística um erro <code>HTTP 503</code> nas duas primeiras chamadas seguido de <code>HTTP 200</code> na terceira chamada batendo em uma API externa real.</li>
+    </ul>
+
+    <h4>Com <strong>Pytest</strong> (<code>@pytest.mark.parametrize</code>, <code>fixtures</code>) aliado ao <strong><code>httpx.MockTransport</code></strong> e à injeção de <code>sleep_fn</code>:</h4>
+    <ul>
+        <li>Simulamos respostas HTTP <code>200</code>, <code>400</code>, <code>503</code> e <code>ReadTimeout</code> <strong>100% em memória (offline)</strong>;</li>
+        <li>Validamos dezenas de variações de payloads sujos em menos de <strong>20 milissegundos</strong>.</li>
+    </ul>
+
+    <h4><strong>Empacotamento Profissional: <code>Dockerfile</code> Multi-Stage e <code>docker-compose.yml</code> com Healthchecks:</strong></h4>
+    <h4>Para rodar <code>integracao-api/</code> em produção e no ambiente local do monorepo <code>ecommerce-lab/</code>:</h4>
+    <ol>
+        <li><strong>Build Multi-Stage (<code>builder</code> &rarr; <code>runtime</code>):</strong> Bibliotecas como <code>psycopg</code> e <code>pydantic-core</code> podem exigir compiladores C (<code>gcc</code>, <code>build-essential</code>, <code>libpq-dev</code>). Em um <code>Dockerfile</code> de estágio único, esses compiladores ficam esquecidos na imagem final, inflando o container em +400MB e ampliando a superfície de ataque. Com <strong>Multi-Stage</strong>, compilamos os pacotes <code>.whl</code> (wheels) no estágio <code>builder</code> e copiamos apenas os binários prontos para uma imagem <code>python:3.12-slim</code> limpa, executando sob um <strong>usuário de sistema não-root (<code>appuser</code>)</strong>.</li>
+        <li><strong>Orquestração com <code>healthcheck</code> no <code>docker-compose.yml</code>:</strong> Usar apenas <code>depends_on: [postgres, redis]</code> no Docker Compose <strong>não espera o banco estar pronto para aceitar conexões TCP</strong> (apenas espera o container iniciar). Configurar <code>healthcheck</code> (<code>pg_isready</code>, <code>redis-cli ping</code>, <code>rabbitmq-diagnostics ping</code>) com <code>condition: service_healthy</code> garante que a API e os workers só subam quando a infraestrutura estiver 100% operacional.</li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: <code>Dockerfile</code> Multi-Stage e <code>docker-compose.yml</code> do Monorepo <code>ecommerce-lab/</code></strong></h4>
+    <pre><code># ecommerce-lab/integracao-api/Dockerfile
+# ============================================================================
+# Stage 1: Builder — Compila wheels isoladas com gcc e headers do PostgreSQL
+# ============================================================================
+FROM python:3.12-slim-bookworm AS builder
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+WORKDIR /build
+
+RUN apt-get update \
+    &amp;&amp; apt-get install -y --no-install-recommends build-essential libpq-dev \
+    &amp;&amp; rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip wheel --wheel-dir=/build/wheels -r requirements.txt
+
+# ============================================================================
+# Stage 2: Runtime — Imagem enxuta, sem compiladores e rodando como não-root
+# ============================================================================
+FROM python:3.12-slim-bookworm AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app
+
+WORKDIR /app
+
+RUN apt-get update \
+    &amp;&amp; apt-get install -y --no-install-recommends libpq5 curl \
+    &amp;&amp; rm -rf /var/lib/apt/lists/* \
+    &amp;&amp; groupadd --system --gid 1001 appgroup \
+    &amp;&amp; useradd --system --uid 1001 --gid appgroup --no-create-home appuser
+
+COPY --from=builder /build/wheels /wheels
+RUN pip install --no-cache-dir --no-index --find-links=/wheels /wheels/* \
+    &amp;&amp; rm -rf /wheels
+
+COPY --chown=appuser:appgroup . /app
+
+USER appuser
+
+EXPOSE 8000
+
+CMD ["gunicorn", "config.asgi:application", "-k", "uvicorn.workers.UvicornWorker", "--bind", "0.0.0.0:8000", "--workers", "4", "--timeout", "30"]</code></pre>
+
+    <pre><code># ecommerce-lab/docker-compose.yml
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ecommerce_integracao
+      POSTGRES_USER: armazem
+      POSTGRES_PASSWORD: armazem_secret_dev
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U armazem -d ecommerce_integracao"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  integracao-api:
+    build:
+      context: ./integracao-api
+      target: runtime
+    environment:
+      DATABASE_URL: postgres://armazem:armazem_secret_dev@postgres:5432/ecommerce_integracao
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+volumes:
+  pgdata:</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 4.4:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Esquecer <code>PYTHONUNBUFFERED=1</code> no <code>Dockerfile</code>:</strong> Por padrão, o Python faz buffer da saída padrão (<code>stdout</code>/<code>stderr</code>) quando não está conectado a um terminal interativo (TTY). Se o worker sofrer um crash ou <em>OOMKilled</em>, as últimas linhas de log com a causa do erro ficam presas no buffer em memória e nunca aparecem no <code>docker logs</code> ou no CloudWatch/Datadog!</li>
+            <li><strong>Pitfall 2 — Rodar o processo Python como <code>root</code> dentro do container:</strong> Se houver qualquer vulnerabilidade de execução remota ou leitura de arquivos na aplicação, um processo rodando como <code>UID 0 (root)</code> tem permissão total sobre o filesystem do container. Sempre crie e ative um usuário de sistema restrito (<code>USER appuser</code>).</li>
+            <li><strong>Pitfall 3 — Usar <code>depends_on</code> simples sem <code>condition: service_healthy</code> no Docker Compose:</strong> O Docker considera o container <code>postgres</code> "iniciado" assim que o binário do Postgres dá boot, mas o banco ainda leva 1 a 3 segundos executando scripts de init antes de aceitar conexões na porta 5432. Sem <code>service_healthy</code>, a aplicação Python falha no boot com <code>Connection refused</code>.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: <code>Dockerfile</code> Ingênuo (Single-Stage) vs. <code>Dockerfile</code> Profissional (Multi-Stage)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Aspecto de Engenharia</th>
+                <th><code>Dockerfile</code> Ingênuo (<code>FROM python:3.12</code> único)</th>
+                <th><code>Dockerfile</code> Multi-Stage (<code>builder</code> + <code>runtime</code> <code>slim</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Tamanho Final da Imagem</strong></td>
+                <td>~950 MB a 1.2 GB (inclui <code>gcc</code>, <code>g++</code>, headers C e cache do pip)</td>
+                <td><strong>~160 MB a 210 MB</strong> (apenas binários runtime essenciais e wheels)</td>
+            </tr>
+            <tr>
+                <td><strong>Superfície de Ataque (Segurança)</strong></td>
+                <td><strong>Alta:</strong> Roda como <code>root</code> e contém compiladores que facilitam exploits</td>
+                <td><strong>Mínima:</strong> Sem compiladores no runtime e isolado sob <code>USER appuser</code> (UID 1001)</td>
+            </tr>
+            <tr>
+                <td><strong>Tempo de Pull / Deploy no Cluster</strong></td>
+                <td>Lento (transfere ~1 GB por nó a cada escalonamento de pods/workers)</td>
+                <td><strong>Ultrarrápido</strong> (camadas enxutas e cache eficiente de wheels)</td>
+            </tr>
+            <tr>
+                <td><strong>Visibilidade de Logs em Crash</strong></td>
+                <td>Frequentemente perde logs sem <code>PYTHONUNBUFFERED=1</code></td>
+                <td>Streaming imediato de <code>stdout</code>/<code>stderr</code> com <code>PYTHONUNBUFFERED=1</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/Dockerfile</code>, <code>ecommerce-lab/docker-compose.yml</code> e <code>ecommerce-lab/integracao-api/tests/</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Configurar o <code>Dockerfile</code> multi-stage da <code>integracao-api/</code> e o <code>docker-compose.yml</code> na raiz do monorepo orquestrando App + PostgreSQL 16 + Redis 7.2 + RabbitMQ 3.13 com healthchecks.</li>
+                <li>Escrever a suíte Pytest 100% offline cobrindo sanitização Pydantic v2, retries com backoff exponencial, timeouts e agregação assíncrona.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="ecom4-lab"></span>
+        <h2>5. Projeto Prático 4: Cliente Integrador Resiliente de Catálogo e Frete (CLI + Pytest)</h2>
+
+        <h3>5.1 Objetivo e Contexto de Engenharia</h3>
+        <h4>Construir, testar e containerizar o pacote Python <strong><code>core_integracao/</code></strong> dentro de <code>ecommerce-lab/integracao-api/</code>, responsável por consumir APIs externas de transportadoras e ERP, sanitizar payloads sujos na borda com <strong>Pydantic v2</strong>, executar retentativas resilientes com <strong>HTTPX + Decorator de Backoff Exponencial</strong>, agregar múltiplas transportadoras em paralelo com <strong>asyncio</strong> e comprovar <strong>100% dos cenários em uma suíte Pytest offline</strong>.</h4>
+
+        <h3>5.2 Os 3 Requisitos Obrigatórios de Aceite (Definition of Done)</h3>
+        <ol>
+            <li><strong>Requisito 1 — Validação e Sanitização de Payloads com Pydantic v2:</strong> Validar contratos de entrada (<code>FreightQuoteRequestSchema</code>) e de saída (<code>ExternalCarrierQuoteResponseSchema</code>), tratando de forma resiliente campos sujos como <code>"0.00"</code>, strings vazias <code>""</code>, espaços <code>"   "</code>, <code>"null"</code> ou <code>None</code>, convertendo valores monetários para <code>Decimal</code> exato e rejeitando prazos inválidos (<code>&lt;= 0</code>) ou preços negativos.</li>
+            <li><strong>Requisito 2 — Cliente HTTP com Timeout, Pool de Conexões e Retry Seletivo:</strong> Implementar <code>ResilientCarrierHttpClient</code> reutilizando <code>httpx.Client</code> (Connection Pooling), timeouts explícitos e decorator de retry com backoff exponencial que <strong>repete apenas falhas transitórias</strong> (Timeouts e HTTP <code>502/503/504/429</code>) e <strong>aborta imediatamente em erros 4xx</strong> (<code>400 Bad Request</code>).</li>
+            <li><strong>Requisito 3 — Cobertura 100% Offline com Pytest + CLI Executável:</strong> Cobrir todos os fluxos de sucesso, payload sujo, payload inválido, timeout, erro 400 e cotação paralela <code>asyncio</code> usando <code>pytest</code> + <code>httpx.MockTransport</code> (zero chamadas à rede real durante o teste).</li>
+        </ol>
+
+        <h3>5.3 Arquitetura de Arquivos do Projeto Prático 4 no Monorepo</h3>
+        <pre><code>ecommerce-lab/
+├── docker-compose.yml                          # Stack completa: Postgres 16, Redis 7.2, RabbitMQ 3.13 e integracao-api
+└── integracao-api/
+    ├── Dockerfile                              # Build multi-stage (builder -&gt; runtime slim com usuário não-root)
+    ├── requirements.txt                        # pydantic&gt;=2.7, httpx&gt;=0.27, pytest&gt;=8.2, pytest-cov
+    ├── core_integracao/
+    │   ├── __init__.py
+    │   ├── domain.py                           # Dataclasses imutáveis (frozen=True, slots=True), telemetry_span e retry decorator
+    │   ├── schemas.py                          # Schemas Pydantic v2 sanitizadores de payloads sujos de ERP/Transportadoras
+    │   ├── http_client.py                      # ResilientCarrierHttpClient com pool de conexões e retry seletivo
+    │   ├── async_aggregator.py                 # Cotação paralela em múltiplas transportadoras com SLA global (asyncio.wait)
+    │   └── cli.py                              # Interface de Linha de Comando (CLI) para simulação e diagnóstico de cotações
+    └── tests/
+        └── test_projeto_pratico_04.py          # Suíte Pytest 100% offline com @pytest.mark.parametrize e httpx.MockTransport</code></pre>
+
+        <h3>5.4 Implementação Completa da CLI (<code>cli.py</code>) e da Suíte Pytest (<code>test_projeto_pratico_04.py</code>)</h3>
+        <pre><code># 1. ecommerce-lab/integracao-api/core_integracao/cli.py
+import argparse
+import asyncio
+import json
+import sys
+import httpx
+from .async_aggregator import quote_carriers_parallel_with_sla
+from .schemas import FreightQuoteRequestSchema
+
+
+def build_demo_mock_transport() -&gt; httpx.AsyncBaseTransport:
+    """
+    Transporte simulado para execução local da CLI demonstrando:
+    - Frota Própria retornando payload sujo ("0.00" e service_name vazio) -&gt; sanitizado para Frete Grátis
+    - Jadlog retornando preço em formato brasileiro "R$ 39,90" -&gt; sanitizado para Decimal("39.90")
+    - Transportadora Lenta demorando 3.0s -&gt; cancelada pelo SLA global de 1.2s!
+    """
+    async def _handler(request: httpx.Request) -&gt; httpx.Response:
+        url = str(request.url)
+        if "frota-armazem" in url:
+            await asyncio.sleep(0.08)
+            return httpx.Response(
+                200,
+                json={
+                    "quotes": [
+                        {
+                            "carrier_code": " frota_ap ",
+                            "service_name": "   ",
+                            "freight_value": "0.00",
+                            "delivery_days": "1",
+                        }
+                    ]
+                },
+            )
+        if "jadlog" in url:
+            await asyncio.sleep(0.18)
+            return httpx.Response(
+                200,
+                json={
+                    "quotes": [
+                        {
+                            "carrier_code": "jadlog",
+                            "service_name": "Jadlog Package",
+                            "freight_value": "R$ 39,90",
+                            "delivery_days": 4,
+                        }
+                    ]
+                },
+            )
+        # Transportadora com lentidão severa (estoura o SLA de 1.2s)
+        await asyncio.sleep(3.0)
+        return httpx.Response(200, json={"quotes": []})
+
+    return httpx.MockTransport(_handler)
+
+
+def main(argv: list[str] | None = None) -&gt; int:
+    parser = argparse.ArgumentParser(
+        prog="core-integracao-cli",
+        description="CLI do Cliente Integrador Resiliente de Catálogo e Frete (Projeto Prático 4)",
+    )
+    parser.add_argument("--cep", required=True, help="CEP de destino (ex.: 64000-000)")
+    parser.add_argument("--sku", required=True, help="ID do SKU (ex.: SKU-GEL-110V)")
+    parser.add_argument("--price", default="2899.90", help="Preço unitário do SKU")
+    parser.add_argument("--weight", default="45.0", help="Peso unitário em kg")
+    parser.add_argument("--sla", type=float, default=1.2, help="Timeout global em segundos")
+    args = parser.parse_args(argv)
+
+    request_schema = FreightQuoteRequestSchema(
+        cep=args.cep,
+        sku_id=args.sku,
+        quantity=1,
+        unit_weight_kg=args.weight,
+        unit_price=args.price,
+    )
+
+    carrier_endpoints = {
+        "frota_ap": "https://carriers.armazem.internal/frota-armazem",
+        "jadlog": "https://carriers.armazem.internal/jadlog",
+        "slow_carrier": "https://carriers.armazem.internal/slow-carrier",
+    }
+
+    quotes = asyncio.run(
+        quote_carriers_parallel_with_sla(
+            carrier_endpoints=carrier_endpoints,
+            request_data=request_schema,
+            global_timeout_sec=args.sla,
+            transport=build_demo_mock_transport(),
+        )
+    )
+
+    output = {
+        "cep": request_schema.cep,
+        "sku_id": request_schema.sku_id,
+        "options_count": len(quotes),
+        "opcoes": [
+            {
+                "carrier_code": q.carrier_code,
+                "service_name": q.service_name,
+                "freight_value": str(q.freight_value),
+                "delivery_days": q.delivery_days,
+                "is_free_shipping": q.is_free_shipping,
+            }
+            for q in quotes
+        ],
+    }
+    print(json.dumps(output, indent=2, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())</code></pre>
+
+        <pre><code># 2. ecommerce-lab/integracao-api/tests/test_projeto_pratico_04.py
+import asyncio
+from decimal import Decimal
+import httpx
+import pytest
+from pydantic import ValidationError
+
+from core_integracao.async_aggregator import quote_carriers_parallel_with_sla
+from core_integracao.http_client import (
+    PermanentCarrierError,
+    ResilientCarrierHttpClient,
+    TransientCarrierError,
+)
+from core_integracao.schemas import (
+    ExternalCarrierQuoteResponseSchema,
+    FreightQuoteRequestSchema,
+)
+
+
+@pytest.fixture
+def sample_quote_request() -&gt; FreightQuoteRequestSchema:
+    return FreightQuoteRequestSchema(
+        cep="64.000-000",
+        sku_id="SKU-GEL-110V",
+        quantity=1,
+        unit_weight_kg="42,5",
+        unit_price="R$ 2.899,90",
+    )
+
+
+# ============================================================================
+# 1. Testes Parametrizados de Sanitização Pydantic v2 (Payloads Sujos)
+# ============================================================================
+@pytest.mark.parametrize(
+    "raw_freight,raw_service,expected_decimal,expected_service,expected_free",
+    [
+        ("0.00", "", Decimal("0.00"), "Entrega Padrão", True),
+        ("", None, Decimal("0.00"), "Entrega Padrão", True),
+        (None, "   ", Decimal("0.00"), "Entrega Padrão", True),
+        ("null", "null", Decimal("0.00"), "Entrega Padrão", True),
+        ("R$ 49,90", "Expresso Armazém", Decimal("49.90"), "Expresso Armazém", False),
+        (125.5, "Jadlog Package", Decimal("125.50"), "Jadlog Package", False),
+    ],
+)
+def test_pydantic_sanitizes_dirty_carrier_responses(
+    raw_freight, raw_service, expected_decimal, expected_service, expected_free
+):
+    parsed = ExternalCarrierQuoteResponseSchema.model_validate(
+        {
+            "carrier_code": " jadlog ",
+            "service_name": raw_service,
+            "freight_value": raw_freight,
+            "delivery_days": "5",
+        }
+    )
+    assert parsed.carrier_code == "JADLOG"
+    assert parsed.freight_value == expected_decimal
+    assert parsed.service_name == expected_service
+    assert parsed.is_free_shipping is expected_free
+    assert parsed.delivery_days == 5
+
+
+@pytest.mark.parametrize(
+    "corrupted_payload",
+    [
+        {"carrier_code": "", "freight_value": "10.00", "delivery_days": 3},
+        {"carrier_code": "CORREIOS", "freight_value": "-5.00", "delivery_days": 3},
+        {"carrier_code": "CORREIOS", "freight_value": "preco_invalido", "delivery_days": 3},
+        {"carrier_code": "CORREIOS", "freight_value": "10.00", "delivery_days": 0},
+        {"carrier_code": "CORREIOS", "freight_value": "10.00", "delivery_days": -2},
+    ],
+)
+def test_pydantic_rejects_invalid_carrier_contracts(corrupted_payload):
+    with pytest.raises(ValidationError):
+        ExternalCarrierQuoteResponseSchema.model_validate(corrupted_payload)
+
+
+# ============================================================================
+# 2. Testes Offline de Resiliência HTTP, Retry com Backoff e Timeout
+# ============================================================================
+def test_client_retries_on_503_and_recovers_on_third_attempt(sample_quote_request):
+    attempts = 0
+    backoff_delays: list[float] = []
+
+    def mock_handler(request: httpx.Request) -&gt; httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts &lt; 3:
+            return httpx.Response(503, json={"detail": "Gateway Temporarily Unavailable"})
+        return httpx.Response(
+            200,
+            json={
+                "quotes": [
+                    {
+                        "carrier_code": "ARMAZEM_FROTA",
+                        "service_name": None,
+                        "freight_value": "0.00",
+                        "delivery_days": 2,
+                    }
+                ]
+            },
+        )
+
+    with ResilientCarrierHttpClient(
+        base_url="https://carrier.internal",
+        transport=httpx.MockTransport(mock_handler),
+        sleep_fn=backoff_delays.append,
+    ) as client:
+        quotes = client.quote_shipping(sample_quote_request)
+
+    assert attempts == 3
+    assert backoff_delays == [0.15, 0.30]  # Backoff exponencial exato: 0.15 * 2^0, 0.15 * 2^1
+    assert len(quotes) == 1
+    assert quotes[0].is_free_shipping is True
+    assert quotes[0].service_name == "Entrega Padrão"
+
+
+def test_client_fails_fast_without_retry_on_http_400(sample_quote_request):
+    attempts = 0
+
+    def mock_handler(request: httpx.Request) -&gt; httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        return httpx.Response(400, json={"detail": "CEP fora da zona de atendimento"})
+
+    with ResilientCarrierHttpClient(
+        base_url="https://carrier.internal",
+        transport=httpx.MockTransport(mock_handler),
+        sleep_fn=lambda _: None,
+    ) as client:
+        with pytest.raises(PermanentCarrierError):
+            client.quote_shipping(sample_quote_request)
+
+    assert attempts == 1  # Zero retentativas para erro 400!
+
+
+def test_client_exhausts_retries_on_persistent_read_timeout(sample_quote_request):
+    attempts = 0
+
+    def mock_handler(request: httpx.Request) -&gt; httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        raise httpx.ReadTimeout("Read timed out waiting for carrier", request=request)
+
+    with ResilientCarrierHttpClient(
+        base_url="https://carrier.internal",
+        transport=httpx.MockTransport(mock_handler),
+        sleep_fn=lambda _: None,
+    ) as client:
+        with pytest.raises(TransientCarrierError):
+            client.quote_shipping(sample_quote_request)
+
+    assert attempts == 3
+
+
+# ============================================================================
+# 3. Teste de Concorrência Asyncio com Cancelamento por Timeout Global
+# ============================================================================
+def test_async_aggregator_cancels_timed_out_carrier_and_sorts_valid_quotes(sample_quote_request):
+    async def mock_async_handler(request: httpx.Request) -&gt; httpx.Response:
+        url = str(request.url)
+        if "slow" in url:
+            await asyncio.sleep(5.0)
+            return httpx.Response(200, json={"quotes": []})
+        if "jadlog" in url:
+            return httpx.Response(
+                200,
+                json={"quotes": [{"carrier_code": "JADLOG", "freight_value": "39.90", "delivery_days": 4}]},
+            )
+        return httpx.Response(
+            200,
+            json={"quotes": [{"carrier_code": "FROTA_AP", "freight_value": "", "delivery_days": 2}]},
+        )
+
+    endpoints = {
+        "slow": "https://carriers.internal/slow",
+        "jadlog": "https://carriers.internal/jadlog",
+        "frota": "https://carriers.internal/frota",
+    }
+
+    quotes = asyncio.run(
+        quote_carriers_parallel_with_sla(
+            carrier_endpoints=endpoints,
+            request_data=sample_quote_request,
+            global_timeout_sec=0.15,
+            transport=httpx.MockTransport(mock_async_handler),
+        )
+    )
+
+    assert len(quotes) == 2
+    assert quotes[0].carrier_code == "FROTA_AP"
+    assert quotes[0].freight_value == Decimal("0.00")
+    assert quotes[1].carrier_code == "JADLOG"
+    assert quotes[1].freight_value == Decimal("39.90")</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>Checklist de Code Review do Projeto Prático 4:</strong></p>
+            <ol>
+                <li><strong>Execução Offline Instantânea:</strong> Desconecte a rede (ou rode com <code>pytest --disable-socket</code>) e execute <code>pytest tests/test_projeto_pratico_04.py -v</code>. Todos os testes devem passar em menos de <code>150ms</code> sem acessar a internet.</li>
+                <li><strong>Teste da CLI:</strong> Execute <code>python -m core_integracao.cli --cep 64000-000 --sku SKU-GEL-110V</code> e confirme que a transportadora lenta (<code>3.0s</code>) é descartada pelo SLA de <code>1.2s</code> e que as opções rápidas retornam higienizadas e ordenadas por menor preço.</li>
+                <li><strong>Inspeção da Imagem Docker:</strong> Faça o build do estágio runtime (<code>docker compose build integracao-api</code>) e execute <code>docker compose run --rm integracao-api id</code> confirmando que o usuário ativo é <code>uid=1001(appuser)</code> e não <code>root</code>.</li>
+            </ol>
+        </div>
+    </div>
+</section>

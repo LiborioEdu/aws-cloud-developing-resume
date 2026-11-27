@@ -15,9 +15,11 @@
         var topbarCmdPath = document.getElementById('topbar-cmd-path');
         var cardAwsCloud = document.getElementById('card-aws-cloud');
         var cardReact = document.getElementById('card-react');
+        var cardEcommerce = document.getElementById('card-ecommerce');
 
         var sidebarAws = document.getElementById('sidebar-aws');
         var sidebarReact = document.getElementById('sidebar-react');
+        var sidebarEcommerce = document.getElementById('sidebar-ecommerce');
         var termPrompt = document.getElementById('term-prompt');
 
         var contentContainer = document.getElementById('MainContentScroll');
@@ -48,11 +50,23 @@
                     'react-modulo-1',
                     'react-modulo-2'
                 ]
+            },
+            ecommerce: {
+                name: 'E-commerce LAB',
+                cmdPrefix: '~/jihad/ecommerce-lab/',
+                termPrompt: 'ecommerce@lab:~$ <span>iniciando monorepo Full-Stack (Storefront OSF + Integração API)... pronto.</span>',
+                badgeClass: 'active-module-badge badge-ecommerce',
+                defaultModule: 'ecommerce-modulo-1',
+                modules: [
+                    'ecommerce-modulo-1', 'ecommerce-modulo-2', 'ecommerce-modulo-3', 'ecommerce-modulo-4',
+                    'ecommerce-modulo-5', 'ecommerce-modulo-6', 'ecommerce-modulo-7', 'ecommerce-modulo-8'
+                ]
             }
         };
 
         function getTrackForModule(moduleId) {
             if (!moduleId) return 'aws';
+            if (moduleId.indexOf('ecommerce') === 0) return 'ecommerce';
             if (moduleId.indexOf('react') === 0) return 'react';
             return 'aws';
         }
@@ -102,6 +116,9 @@
             if (sidebarReact) {
                 sidebarReact.style.display = (trackKey === 'react') ? 'flex' : 'none';
             }
+            if (sidebarEcommerce) {
+                sidebarEcommerce.style.display = (trackKey === 'ecommerce') ? 'flex' : 'none';
+            }
 
             if (termPrompt) {
                 termPrompt.innerHTML = trackConfig.termPrompt;
@@ -123,6 +140,18 @@
             if (!cleanHash || cleanHash === 'hub') return null;
             if (cleanHash === 'aws') return 'modulo-1';
             if (cleanHash === 'react') return 'react-modulo-1';
+            if (cleanHash === 'ecommerce') return 'ecommerce-modulo-1';
+
+            if (/^ecommerce-modulo-\d+$/.test(cleanHash)) {
+                return cleanHash;
+            }
+            var matchEcomPrefix = cleanHash.match(/^ecom(\d+)-/);
+            if (matchEcomPrefix) {
+                return 'ecommerce-modulo-' + matchEcomPrefix[1];
+            }
+            if (cleanHash.indexOf('ecommerce') === 0) {
+                return 'ecommerce-modulo-1';
+            }
 
             if (/^react-modulo-\d+$/.test(cleanHash)) {
                 return cleanHash;
@@ -175,6 +204,10 @@
             var filePath;
             if (modInfo && modInfo.file) {
                 filePath = modInfo.file;
+            } else if (moduleId.indexOf('ecommerce-modulo-') === 0) {
+                var eNum = moduleId.replace('ecommerce-modulo-', '');
+                if (eNum.length === 1) eNum = '0' + eNum;
+                filePath = 'modules/ecommerce-modulo-' + eNum + '.html';
             } else if (moduleId.indexOf('react-modulo-') === 0) {
                 var rNum = moduleId.replace('react-modulo-', '');
                 if (rNum.length === 1) rNum = '0' + rNum;
@@ -251,6 +284,9 @@
             }
             if (sidebarReact) {
                 sidebarReact.style.display = (trackKey === 'react') ? 'flex' : 'none';
+            }
+            if (sidebarEcommerce) {
+                sidebarEcommerce.style.display = (trackKey === 'ecommerce') ? 'flex' : 'none';
             }
 
             document.querySelectorAll('.sidebar > ul > li').forEach(function (li) {
@@ -380,6 +416,14 @@
                 e.preventDefault();
                 collapseAllSidebarArrows();
                 showCourseView('react-modulo-1', '#react-modulo-1', true);
+            });
+        }
+
+        if (cardEcommerce) {
+            cardEcommerce.addEventListener('click', function (e) {
+                e.preventDefault();
+                collapseAllSidebarArrows();
+                showCourseView('ecommerce-modulo-1', '#ecommerce-modulo-1', true);
             });
         }
 

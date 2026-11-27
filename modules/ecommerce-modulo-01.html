@@ -1,0 +1,1470 @@
+<span class="anchor" id="ecommerce-modulo-1"></span>
+<section data-module-id="ecommerce-modulo-1">
+    <h1>1. React 18, Hooks &amp; Componentização para E-commerce (Trilha 1)</h1>
+
+    <span class="anchor-h2" id="ecom1-arquitetura"></span>
+    <h2>1. Visão Geral &amp; Arquitetura do Monorepo</h2>
+
+    <h4>O <strong>E-commerce LAB</strong> é um programa de engenharia de software Full-Stack desenhado sobre a arquitetura real de produção do ecossistema <strong>Armazém Paraíba</strong>:</h4>
+    <ul>
+        <li><strong>Front-end (Fases 1 e 2 — Trilhas 1 a 3):</strong> Baseado diretamente no repositório <code>osf/workspace</code> (<code>packages/apps/armazem-store</code>), construído sobre o <strong>Oracle CX Commerce — Open Storefront Framework (OSF)</strong> com <strong>React 18</strong>, <strong>Redux</strong>, <strong>Redux-Saga</strong>, <strong>Server-Side Rendering (SSR)</strong> em Node.js, <strong>SEO Técnico (JSON-LD / Schema.org)</strong>, <strong>Core Web Vitals (LCP, CLS, INP)</strong> e <strong>Spec-Driven Development (SDD)</strong> com <strong>Jest</strong>.</li>
+        <li><strong>Back-end de Integração (Fases 3 a 5 — Trilhas 4 a 8):</strong> Microsserviço de integração consumido pelo Storefront através das rotas <code>/integracao/*</code> (via proxy <code>armazem-api/index.js</code>), construído com <strong>Python 3.12</strong>, <strong>Pydantic v2</strong>, <strong>HTTPX</strong>, <strong>Django 5</strong>, <strong>Django REST Framework (DRF)</strong>, <strong>PostgreSQL</strong>, <strong>Redis (<code>django-redis</code>)</strong>, <strong>Celery 5</strong>, <strong>RabbitMQ</strong>, <strong>Celery Beat (<code>django-celery-beat</code>)</strong>, <strong>Apache Kafka / Redis Streams</strong>, <strong>Server-Sent Events (SSE)</strong> e <strong>Django Channels (WebSockets/ASGI)</strong>.</li>
+    </ul>
+
+    <h3>1.1 Arquitetura do Projeto Contínuo (<code>ecommerce-lab/</code>)</h3>
+    <h4>Em vez de scripts descartáveis ou exemplos isolados de <em>"Hello World"</em>, todos os 29 sub-módulos e 8 projetos práticos convergem na evolução incremental de um <strong>único monorepo Full-Stack</strong>. O Storefront React/OSF construído nas primeiras trilhas passa a consumir, de ponta a ponta, os endpoints REST, os caches no Redis, as filas assíncronas do Celery, as rotinas periódicas do Beat e os canais de streaming em tempo real construídos no back-end Python/Django.</h4>
+
+    <pre><code>ecommerce-lab/
+├── storefront/                 # Trilhas 1 a 3 (React 18, Hooks, ADR 015, Redux-Saga, Plugins OSF, SSR, JSON-LD, CWV e Jest)
+│   ├── package.json            # Manifesto do app (inspirado em packages/apps/armazem-store/package.json e occ.aliases)
+│   └── src/
+│       ├── core/               # Clientes de API (armazem-api), utilitários SSR, SEO JSON-LD e specs/samples
+│       └── plugins/            # Componentes, Contexts, Custom Hooks, Actions, Endpoints, Selectors e Subscribers
+├── integracao-api/             # Trilhas 4 a 8 (Python 3.12, Django 5, DRF, Celery, Beat, Kafka/Redis Streams, SSE e Channels)
+│   ├── Dockerfile              # Build multi-stage seguro para produção (usuário não-root, Gunicorn/Uvicorn ASGI)
+│   ├── core_integracao/        # Pacote de domínio puro (Value Objects imutáveis, schemas Pydantic v2, clientes HTTPX)
+│   ├── config/                 # Settings 12-Factor, WSGI/ASGI, Celery App e roteamento de filas (critical / batch)
+│   └── integracao/             # Apps Django/DRF (/integracao/frete, /avaliacoes, /otp, /pedidos/&lt;id&gt;/stream)
+└── docker-compose.yml          # Orquestração: PostgreSQL, Redis, RabbitMQ, Workers (critical/batch), Beat, Flower e Stream</code></pre>
+
+    <h3>1.2 Metodologia de Estudo e Mentoria em 3 Etapas</h3>
+    <h4>Cada sessão deste curso é conduzida no ritmo de um ambiente real de engenharia sênior, estruturada em <strong>três etapas obrigatórias</strong>:</h4>
+    <ol>
+        <li><strong>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce:</strong> Explicação objetiva do fundamento técnico, por que ele existe na arquitetura e qual dor real de produção (como vazamento de dados entre produtos na PDP, corrida de requisições de frete, <em>overselling</em> de estoque ou gargalo de LCP) ele resolve.</li>
+        <li><strong>Etapa 2 — Código de Produção, Armadilhas &amp; Tabelas Comparativas:</strong> Implementações completas com padrões reais do ecossistema, acompanhadas de alertas sobre <strong>bugs silenciosos</strong>, <strong>condições de corrida (<em>race conditions</em>)</strong>, <strong>problemas de concorrência</strong> e <strong>degradação de performance</strong>, além de matrizes comparativas para tomada de decisão arquitetural.</li>
+        <li><strong>Etapa 3 — Construção Contínua &amp; Entrega no Monorepo <code>ecommerce-lab/</code>:</strong> Passo a passo prático do que é entregue no repositório ao final de cada sub-módulo, culminando no <strong>Projeto Prático</strong> integrador com checklist de <em>Code Review</em>.</li>
+    </ol>
+
+    <div class="callout-dica">
+        <p><strong>Prompt de Referência para Sessões de Mentoria Prática:</strong></p>
+        <pre><code>Atue como meu mentor sênior de engenharia de software para um grande e-commerce
+(que usa React + Oracle OSF no front-end e Python + Django + Celery + Schedule +
+Streaming no back-end).
+Estamos estudando o [MÓDULO X.Y - NOME DO MÓDULO].
+Siga este formato de aula:
+1. Explique o conceito de forma direta, mostrando por que ele existe e qual
+   problema real de e-commerce ele resolve.
+2. Mostre exemplos de código de produção (evitando exemplos artificiais de "Hello
+   World") e aponte armadilhas comuns (bugs silenciosos, problemas de performance ou
+   concorrência).
+3. Ao final da explicação, vá criando comigo um projeto real e de forma contínua
+   para eu ir escrevendo o código e montando uma aplicação real junto de você
+   (professor).</code></pre>
+    </div>
+
+    <h3>1.3 Mapa Geral do Curso (5 Fases, 8 Trilhas, 29 Sub-Módulos e 8 Projetos)</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Fase</th>
+                <th>Trilha / Módulo</th>
+                <th>Foco Principal de Engenharia</th>
+                <th>Entregável Prático no Monorepo <code>ecommerce-lab/</code></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Fase 1</strong></td>
+                <td><strong>Módulo 1 (Trilha 1)</strong></td>
+                <td>React 18, Reconciliação, Hooks, <code>AbortController</code>, Posse de Estado (<strong>ADR 015</strong>), Context API e Máscaras</td>
+                <td><strong>Projeto 1:</strong> Mini-PDP com Troca de SKU e Simulador de Frete blindado contra <em>stale state</em></td>
+            </tr>
+            <tr>
+                <td><strong>Fase 1</strong></td>
+                <td><strong>Módulo 2 (Trilha 2)</strong></td>
+                <td>Redux Normalizado, Selectors Memoizados (Reselect), Generators, Redux-Saga (<code>takeLatest</code>) e Plugins OSF</td>
+                <td><strong>Projeto 2:</strong> Fluxo Completo de Autenticação OTP Multicanal + Lista de Favoritos</td>
+            </tr>
+            <tr>
+                <td><strong>Fase 2</strong></td>
+                <td><strong>Módulo 3 (Trilha 3)</strong></td>
+                <td>SSR Node.js (ADRs 007/011), SEO JSON-LD (<code>Product</code>/<code>Offer</code>), Core Web Vitals (ADRs 001–005, 014) e Jest SDD</td>
+                <td><strong>Projeto 3:</strong> Gerador e Validador SSR de JSON-LD (<code>Product</code> + <code>BreadcrumbList</code>) Guiado por <code>samples/</code></td>
+            </tr>
+            <tr>
+                <td><strong>Fase 3</strong></td>
+                <td><strong>Módulo 4 (Trilha 4)</strong></td>
+                <td>Python 3.12 (<code>dataclass</code>, Decorators), Pydantic v2, HTTPX Resiliente, <code>asyncio</code> Paralelo, Pytest e Docker</td>
+                <td><strong>Projeto 4:</strong> Cliente Integrador Resiliente de Catálogo e Frete (CLI + Pytest Offline)</td>
+            </tr>
+            <tr>
+                <td><strong>Fase 3</strong></td>
+                <td><strong>Módulo 5 (Trilha 5)</strong></td>
+                <td>Django 5, Middlewares de Proxy OSF, ORM Avançado (Zero N+1, <code>on_commit</code>), DRF Throttling e Redis (<strong>ADR 016</strong>)</td>
+                <td><strong>Projeto 5:</strong> API Back-end <code>/integracao/</code> (Frete com Cache, Avaliações Zero N+1 e OTP com Rate Limit)</td>
+            </tr>
+            <tr>
+                <td><strong>Fase 4</strong></td>
+                <td><strong>Módulo 6 (Trilha 6)</strong></td>
+                <td>Celery 5, Redis vs. RabbitMQ, Tasks Idempotentes, Fallback Multicanal, Filas <code>critical</code>/<code>batch</code>, Canvas <code>chord</code> e Flower</td>
+                <td><strong>Projeto 6:</strong> Pipeline Assíncrono de OTP Multicanal e Importação Paralela de Avaliações com Aquecimento Redis</td>
+            </tr>
+            <tr>
+                <td><strong>Fase 4</strong></td>
+                <td><strong>Módulo 7 (Trilha 7)</strong></td>
+                <td>Agendamento Distribuído com Celery Beat Singleton, <code>django-celery-beat</code>, Timezones, <code>expires</code> e Redis Distributed Lock</td>
+                <td><strong>Projeto 7:</strong> Motor de Rotinas Agendadas (Job 10 min de Reviews/Termos + Job 03:00 de Limpeza com <code>cache.lock</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Fase 5</strong></td>
+                <td><strong>Módulo 8 (Trilha 8)</strong></td>
+                <td>Event Streaming (Kafka / Redis Streams em Micro-lotes), <code>StreamingHttpResponse</code> (100k linhas), SSE e Django Channels</td>
+                <td><strong>Projeto 8:</strong> Stream de Estoque/Preço, Exportador CSV de Memória Constante <code>O(1)</code> e Status PIX em Tempo Real</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom1-mod1-1"></span>
+    <h2>2. Módulo 1.1 — Fundamentos do React 18 e Renderização</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>O Motor de Reconciliação (React Fiber) e a Persistência de Árvore no OSF:</strong></h4>
+    <h4>No React 18, cada componente montado corresponde a um nó na árvore interna do <strong>React Fiber</strong>. Quando ocorre uma atualização de estado ou de propriedades (<code>props</code>), o React executa duas fases distintas:</h4>
+    <ol>
+        <li><strong>Fase de Render (Pura e Calculada em Memória):</strong> O React invoca as funções de componente para construir a nova árvore virtual e aplica o algoritmo heurístico de <strong>Diffing</strong>, comparando cada elemento novo com o anterior a partir de dois critérios fundamentais: o <strong>tipo do elemento (<code>type</code>)</strong> e a <strong>chave de identidade (<code>key</code>)</strong>.</li>
+        <li><strong>Fase de Commit (Mutação Cirúrgica no DOM Real):</strong> O React aplica no DOM nativo apenas as diferenças detectadas, preservando as instâncias e o estado interno dos nós cujo <code>type</code> e <code>key</code> permaneceram iguais na mesma posição da árvore.</li>
+    </ol>
+
+    <h4><strong>Qual é o problema real de e-commerce que isso provoca na PDP (Página de Detalhe de Produto)?</strong></h4>
+    <h4>No <strong>Oracle CX Commerce (OSF)</strong> (<code>packages/apps/armazem-store/package.json</code>), todas as páginas de produto compartilham a mesma estrutura de layout e os mesmos containers de widgets. Quando o cliente está visualizando a <strong>Geladeira Frost Free (<code>/produto/geladeira-frost-free/prod101</code>)</strong> e clica em um card de recomendação para abrir o <strong>Fogão 5 Bocas (<code>/produto/fogao-5-bocas/prod202</code>)</strong>:</h4>
+    <ul>
+        <li>O roteador do OSF <strong>não desmonta a árvore de widgets da PDP</strong> (comportamento crítico documentado no <strong>ADR 015</strong>).</li>
+        <li>Como o componente raiz da PDP permanece na mesma posição da árvore com o mesmo <code>type</code>, o React <strong>reutiliza a instância montada</strong> e apenas injeta novas <code>props</code> (<code>props.product</code> muda de <code>prod101</code> para <code>prod202</code>).</li>
+        <li>Se a galeria de fotos, os seletores de SKU ou os carrosséis utilizarem <strong>índices de array (<code>key={index}</code>)</strong> como chave, o React entende que o item de índice <code>0</code> do Fogão é o <em>mesmo nó DOM</em> que o item de índice <code>0</code> da Geladeira! Consequentemente, estados internos do DOM (como uma imagem que falhou e disparou fallback de <code>onError</code>, a posição de zoom/scroll ou o slide ativo de um carrossel) ficam <strong>presos no produto anterior</strong>.</li>
+    </ul>
+
+    <h4><strong>Props, Imutabilidade Estrita e Composição vs. Herança:</strong></h4>
+    <ul>
+        <li><strong>Imutabilidade de Props (<code>Object.is</code>):</strong> As <code>props</code> que chegam a um widget vindas da store global do OSF/Redux são referências compartilhadas em memória. Chamar métodos mutáveis in-place como <code>props.product.childSKUs.sort(...)</code> ou <code>props.images.reverse()</code> <strong>corrompe silenciosamente a store global</strong> e faz com que seletores baseados em comparação de referência (<code>prevProps.childSKUs === nextProps.childSKUs</code>) não detectem alterações.</li>
+        <li><strong>Composição de Componentes vs. Herança:</strong> Em um grande storefront, variações de vitrine (Card de Oferta Relâmpago, Card de Retirada em Loja, Card de Marketplace) nunca devem estender classes base via herança (<code>class FlashSaleCard extends BaseProductCard</code>). Em vez disso, utiliza-se <strong>composição declarativa</strong> via <code>children</code> e <em>slots</em> de renderização (<code>badgeSlot</code>, <code>footerSlot</code>, <code>priceSlot</code>), mantendo componentes desacoplados e testáveis.</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Galeria de PDP com Chaves Compostas Estáveis, Ordenação Imutável de SKUs e Composição</strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/plugins/components/pdp/ProductGalleryAndCard.jsx
+import React from 'react';
+
+/**
+ * ERRADO (Anti-Padrão de Produção):
+ * 1. Mutação direta de props.childSKUs com .sort() altera o array original na Store Redux/OSF.
+ * 2. Uso de key={idx} faz o React reaproveitar o mesmo nó &lt;img&gt; ao trocar de SKU ou Produto.
+ */
+export function BrokenProductGallery({ product, selectedSku }) {
+  // BUG SILENCIOSO: .sort() muta o array original dentro de props.product!
+  const sortedSkus = product.childSKUs.sort((a, b) =&gt; a.salePrice - b.salePrice);
+
+  return (
+    &lt;div className="pdp-gallery-broken"&gt;
+      {selectedSku.images.map((img, idx) =&gt; (
+        // BUG DE RECONCILIAÇÃO: key={idx} mantém estado DOM obsoleto na troca de SKU/Produto
+        &lt;img key={idx} src={img.url} alt={product.displayName} /&gt;
+      ))}
+    &lt;/div&gt;
+  );
+}
+
+/**
+ * CORRETO (Padrão de Produção OSF / React 18):
+ * 1. Cópia rasa imutável ([...childSKUs].sort()) preserva a integridade da Store.
+ * 2. Chave semântica composta (productId + skuId + imagePath) força o React a reconciliar
+ *    corretamente cada ativo visual na troca de variante ou de produto.
+ */
+export function ProductionProductGallery({ product, selectedSku, onSelectImage, activeImagePath }) {
+  const images = selectedSku?.images || product?.images || [];
+
+  // Ordenação 100% imutável: cria nova referência de array antes de ordenar
+  const sortedSkus = [...(product?.childSKUs || [])].sort(
+    (a, b) =&gt; (a.salePrice ?? a.listPrice) - (b.salePrice ?? b.listPrice)
+  );
+
+  return (
+    &lt;section className="pdp-gallery" aria-label={`Galeria de fotos de ${product.displayName}`}&gt;
+      &lt;div className="pdp-gallery__thumbnails" role="list"&gt;
+        {images.map((img) =&gt; {
+          // Chave composta e determinística atrelada à identidade real do domínio
+          const stableKey = `${product.id}-${selectedSku?.repositoryId || 'base'}-${img.path}`;
+          const isSelected = activeImagePath === img.path;
+
+          return (
+            &lt;button
+              key={stableKey}
+              type="button"
+              role="listitem"
+              className={`thumb-btn ${isSelected ? 'thumb-btn--active' : ''}`}
+              onClick={() =&gt; onSelectImage(img.path)}
+              aria-pressed={isSelected}
+            &gt;
+              &lt;img
+                src={img.url}
+                alt={img.altText || `${product.displayName} - ${selectedSku?.color || ''}`}
+                width={72}
+                height={72}
+              /&gt;
+            &lt;/button&gt;
+          );
+        })}
+      &lt;/div&gt;
+
+      &lt;div className="pdp-gallery__sku-summary"&gt;
+        &lt;span&gt;Menor preço entre {sortedSkus.length} variantes: &lt;/span&gt;
+        &lt;strong&gt;
+          {sortedSkus[0]
+            ? `R$ ${(sortedSkus[0].salePrice ?? sortedSkus[0].listPrice).toFixed(2)}`
+            : 'Indisponível'}
+        &lt;/strong&gt;
+      &lt;/div&gt;
+    &lt;/section&gt;
+  );
+}
+
+/**
+ * Padrão de Composição de Componentes para Cards de Vitrine (Slots declarativos em vez de herança)
+ */
+export function ProductSurfaceCard({ product, badgeSlot, priceSlot, actionSlot, onOpenProduct }) {
+  return (
+    &lt;article className="product-card" data-product-id={product.id}&gt;
+      {badgeSlot &amp;&amp; &lt;div className="product-card__badge"&gt;{badgeSlot}&lt;/div&gt;}
+      &lt;button
+        type="button"
+        className="product-card__link"
+        onClick={() =&gt; onOpenProduct(product.id)}
+      &gt;
+        &lt;img
+          src={product.primaryFullImageURL}
+          alt={product.displayName}
+          width={220}
+          height={220}
+        /&gt;
+        &lt;h3 className="product-card__title"&gt;{product.displayName}&lt;/h3&gt;
+      &lt;/button&gt;
+      &lt;div className="product-card__pricing"&gt;{priceSlot}&lt;/div&gt;
+      &lt;footer className="product-card__actions"&gt;{actionSlot}&lt;/footer&gt;
+    &lt;/article&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 1.1:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Uso de <code>index</code> como <code>key</code> em carrosséis (Swiper) e seletores de SKU:</strong> Quando o cliente navega de um produto com 5 fotos para outro com 4 fotos, ou filtra uma vitrine ordenando por menor preço, <code>key={index}</code> impede o React de saber que os itens mudaram de identidade. Elementos <code>&lt;input&gt;</code> não controlados, estado de erro de carregamento de imagem (<code>onError</code>) e animações de transição permanecem acoplados ao índice errado.</li>
+            <li><strong>Pitfall 2 — Gerar chaves com <code>Math.random()</code> ou <code>crypto.randomUUID()</code> durante o render:</strong> Se a <code>key</code> mudar a cada renderização, o React destrói e recria toda a subárvore DOM em todo ciclo de render, destruindo a performance (Reflow completo), perdendo o foco do teclado (acessibilidade) e causando mismatch fatal com o HTML vindo do SSR.</li>
+            <li><strong>Pitfall 3 — Mutação direta de arrays de props (<code>props.childSKUs.sort()</code> / <code>.splice()</code>):</strong> No JavaScript, <code>Array.prototype.sort</code> ordena o array <em>no local (in-place)</em> e retorna a mesma referência de memória. Isso corrompe o estado congelado do Redux/OSF e impede que <code>React.memo</code> ou <code>useSelector</code> identifiquem mudanças por referência.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Estratégias de Identidade (<code>key</code>) e Fluxo de Dados no React 18</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Estratégia / Padrão</th>
+                <th>Comportamento na Reconciliação (Fiber)</th>
+                <th>Impacto na Troca de Produto/SKU na PDP</th>
+                <th>Veredito em Produção (OSF)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>key={index}</code> (Índice do Array)</strong></td>
+                <td>Associa o nó DOM à posição numérica <code>0, 1, 2...</code></td>
+                <td><strong>Quebra estado visual:</strong> mantém zoom, slide ativo ou fallback de imagem quebrada do produto anterior</td>
+                <td><strong>Proibido</strong> em listas dinâmicas, galerias de SKU e vitrines filtráveis</td>
+            </tr>
+            <tr>
+                <td><strong><code>key={Math.random()}</code> no Render</strong></td>
+                <td>Gera nova identidade a cada execução da função componente</td>
+                <td><strong>Destrói performance:</strong> desmonta e recria nós DOM inteiros a cada re-render e quebra hidratação SSR</td>
+                <td><strong>Proibido</strong> em qualquer componente React</td>
+            </tr>
+            <tr>
+                <td><strong><code>key={`${product.id}-${sku.id}-${asset.path}`}</code></strong></td>
+                <td>Vincula o nó DOM exatamente à entidade de domínio + variante</td>
+                <td><strong>Transição limpa:</strong> substitui apenas os nós que mudaram de produto ou variante sem vazar DOM antigo</td>
+                <td><strong>Padrão Oficial de Produção</strong></td>
+            </tr>
+            <tr>
+                <td><strong>Mutação In-Place (<code>props.items.sort()</code>)</strong></td>
+                <td>Mantém a mesma referência de memória (<code>prev === next</code>)</td>
+                <td>Corrompe o cache da Store global e bloqueia atualizações de <code>useSelector</code>/<code>React.memo</code></td>
+                <td><strong>Proibido</strong> (sempre copiar com <code>[...items].sort()</code>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/plugins/components/pdp/</code> e <code>vitrine/</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Bootstrap inicial do <code>storefront/</code> com catálogo mockado realista de múltiplos produtos (<code>prod101</code> Geladeira Frost Free com SKUs <code>110V</code>/<code>220V</code> e <code>prod202</code> Fogão 5 Bocas Inox com SKUs <code>Branco</code>/<code>Inox</code>).</li>
+                <li>Barra de vitrine superior que permite clicar e alternar entre <code>prod101</code> e <code>prod202</code> <strong>mantendo o componente <code>&lt;PdpContainer product={activeProduct} /&gt;</code> montado</strong> (simulando exatamente o comportamento de roteamento sem desmontagem do Oracle OSF).</li>
+                <li>Componente <code>ProductionProductGallery</code> utilizando chaves compostas estáveis (<code>${product.id}-${selectedSku.repositoryId}-${img.path}</code>) e ordenação imutável de variantes.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom1-mod1-2"></span>
+    <h2>3. Módulo 1.2 — Hooks Essenciais e Armadilhas de Ciclo de Vida</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Domínio Técnico dos 5 Hooks Fundamentais na PDP:</strong></h4>
+    <ol>
+        <li><strong><code>useState(initialState | () =&gt; initialState)</code>:</strong>
+            <ul>
+                <li>Quando o estado inicial exige processamento (ex.: parsear parâmetros de URL ou encontrar o primeiro SKU com estoque disponível), passe uma função (<strong>lazy initializer</strong>: <code>useState(() =&gt; findFirstAvailableSku(product))</code>) para que o cálculo execute apenas na montagem inicial, e não em todo re-render.</li>
+                <li>Quando o próximo estado depende do anterior dentro de callbacks assíncronos ou eventos rápidos, use sempre a <strong>atualização funcional</strong> (<code>setQty(prevQty =&gt; prevQty + 1)</code>), evitando ler valores capturados por closures antigas (<em>stale closures</em>).</li>
+            </ul>
+        </li>
+        <li><strong><code>useEffect(setup, dependencies?)</code>:</strong>
+            <ul>
+                <li>Destina-se exclusivamente a <strong>sincronizar o componente com sistemas externos</strong> (rede HTTP/fetch, timers, <code>IntersectionObserver</code>, listeners globais do DOM).</li>
+                <li><strong>Nunca</strong> deve ser usado para transformar dados que já estão disponíveis em <code>props</code> ou <code>state</code> durante o render.</li>
+                <li>A função <code>setup</code> <strong>jamais pode ser declarada como <code>async function</code></strong> diretamente (<code>useEffect(async () =&gt; ...)</code>), pois uma função <code>async</code> retorna uma <code>Promise</code>, e o React exige que o retorno do <code>useEffect</code> seja <code>undefined</code> ou uma <strong>função síncrona de cleanup (<code>() =&gt; void</code>)</strong>.</li>
+            </ul>
+        </li>
+        <li><strong><code>useRef(initialValue)</code>:</strong>
+            <ul>
+                <li>Retorna um container mutável <code>{ current: initialValue }</code> que persiste durante todo o ciclo de vida do componente.</li>
+                <li>Alterar <code>ref.current = novoValor</code> <strong>não agenda re-renderização</strong>. É a ferramenta ideal para guardar referências a elementos do DOM (<code>inputRef.current.focus()</code>), instâncias de bibliotecas imperativas (<code>swiperRef.current</code>), IDs de timers ou contadores de requisição.</li>
+            </ul>
+        </li>
+        <li><strong><code>useMemo(calculateValue, deps)</code> e <code>useCallback(fn, deps)</code>:</strong>
+            <ul>
+                <li><code>useMemo</code> memoriza o <strong>resultado</strong> de um cálculo puro entre renderizações; <code>useCallback</code> memoriza a <strong>referência da função</strong>.</li>
+                <li>Só trazem ganho real quando: (a) o cálculo em si é computacionalmente caro (ex.: cruzar matriz de regras de parcelamento/juros de 12x com dezenas de bandeiras), ou (b) o valor/função é passado como prop para um componente filho otimizado com <code>React.memo</code> ou incluído na lista de dependências de um <code>useEffect</code>.</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h4><strong>O Problema Real de E-commerce: Race Condition em Cotações de Frete na Troca de SKU:</strong></h4>
+    <h4>Imagine o fluxo real na PDP do Armazém Paraíba:</h4>
+    <ol>
+        <li>O cliente está com o CEP <code>64000-000</code> preenchido e seleciona a variante <strong>Geladeira 110V (<code>sku110</code>)</strong>. O hook dispara um <code>POST /ccstorex/custom/v1/armazem/integracao/frete</code> para <code>sku110</code> (que está em um Centro de Distribuição distante, levando <strong>1.200ms</strong> para responder).</li>
+        <li>Meio segundo depois (<code>500ms</code>), o cliente percebe que sua região é 220V e clica na variante <strong>Geladeira 220V (<code>sku220</code>)</strong>. Uma segunda requisição de frete é disparada para <code>sku220</code> (que está no CD local com cache quente e responde em <strong>200ms</strong>).</li>
+        <li>No instante <code>700ms</code>, a tela exibe corretamente o frete de <code>sku220</code> (<em>"Entrega em 2 dias úteis — R$ 29,90"</em>).</li>
+        <li>Porém, no instante <code>1.200ms</code>, a primeira requisição atrasada (<code>sku110</code>) finalmente termina! Se o <code>useEffect</code> não tiver cancelado a requisição anterior no <strong>cleanup</strong> com <code>AbortController</code>, o <code>.then()</code> da requisição antiga executa <code>setQuoteState(...)</code> e <strong>sobrescreve a tela do SKU 220V com o preço e o prazo errados do SKU 110V</strong>!</li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Hook <code>useShippingQuote</code> com <code>AbortController</code> e Seletor de SKU Otimizado</strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/plugins/hooks/useShippingQuote.js
+import { useState, useEffect, useMemo, useCallback } from 'react';
+
+/**
+ * Custom Hook de produção para cotação de frete por Produto + SKU + CEP.
+ * Resolve Race Conditions de rede cancelando imediatamente requisições em voo
+ * via AbortController sempre que productId, skuId ou cep mudam.
+ */
+export function useShippingQuote(productId, skuId, rawCep, customFetcher = fetch) {
+  const [quoteState, setQuoteState] = useState({
+    ownerKey: null,
+    loading: false,
+    options: [],
+    error: null,
+  });
+
+  useEffect(() =&gt; {
+    const cleanCep = (rawCep || '').replace(/\D/g, '');
+
+    // Se o CEP ainda não tem 8 dígitos ou não há SKU selecionado, limpa o estado de erro/loading
+    if (!productId || !skuId || cleanCep.length !== 8) {
+      setQuoteState((prev) =&gt;
+        prev.ownerKey === null &amp;&amp; !prev.loading
+          ? prev
+          : { ownerKey: null, loading: false, options: [], error: null }
+      );
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    const requestKey = `${productId}:${skuId}:${cleanCep}`;
+
+    setQuoteState({
+      ownerKey: requestKey,
+      loading: true,
+      options: [],
+      error: null,
+    });
+
+    customFetcher('/ccstorex/custom/v1/armazem/integracao/frete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cep: cleanCep,
+        produtos: [{ productId, skuId, quantidade: 1 }],
+      }),
+      signal: controller.signal,
+    })
+      .then((res) =&gt; {
+        if (!res.ok) {
+          throw new Error(`Falha HTTP ${res.status} ao consultar frete`);
+        }
+        return res.json();
+      })
+      .then((data) =&gt; {
+        // Só atualiza se não foi abortado
+        if (controller.signal.aborted) return;
+        setQuoteState({
+          ownerKey: requestKey,
+          loading: false,
+          options: Array.isArray(data.opcoes) ? data.opcoes : [],
+          error: null,
+        });
+      })
+      .catch((err) =&gt; {
+        // CRÍTICO: Requisição abortada pelo cleanup NÃO é erro de usuário!
+        if (err.name === 'AbortError') return;
+        setQuoteState({
+          ownerKey: requestKey,
+          loading: false,
+          options: [],
+          error: 'Não foi possível calcular o frete no momento. Tente novamente.',
+        });
+      });
+
+    // Função de Cleanup: executa automaticamente antes do próximo efeito ou no unmount
+    return () =&gt; {
+      controller.abort();
+    };
+  }, [productId, skuId, rawCep, customFetcher]);
+
+  return quoteState;
+}
+
+/**
+ * Seletor de Variantes (Cor / Voltagem) com cálculo memoizado de parcelamento
+ */
+export function SkuVariantSelector({ product, selectedSkuId, onSelectSku }) {
+  const skus = product?.childSKUs || [];
+
+  const activeSku = useMemo(() =&gt; {
+    return skus.find((s) =&gt; s.repositoryId === selectedSkuId) || skus[0] || null;
+  }, [skus, selectedSkuId]);
+
+  // Cálculo da matriz de parcelamento (1x a 10x sem juros com parcela mínima de R$ 50,00)
+  const installmentPlan = useMemo(() =&gt; {
+    if (!activeSku) return null;
+    const effectivePrice = activeSku.salePrice ?? activeSku.listPrice ?? 0;
+    const maxInstallments = Math.min(10, Math.max(1, Math.floor(effectivePrice / 50)));
+    const installmentValue = effectivePrice / maxInstallments;
+    const pixPrice = effectivePrice * 0.95; // 5% de desconto no PIX
+
+    return {
+      effectivePrice,
+      listPrice: activeSku.listPrice,
+      pixPrice,
+      maxInstallments,
+      installmentValue,
+      inStock: Boolean(activeSku.inStock &amp;&amp; (activeSku.quantity ?? 1) &gt; 0),
+    };
+  }, [activeSku]);
+
+  const handleSkuClick = useCallback(
+    (skuId) =&gt; {
+      onSelectSku(skuId);
+    },
+    [onSelectSku]
+  );
+
+  if (!activeSku || !installmentPlan) return null;
+
+  return (
+    &lt;div className="sku-selector"&gt;
+      &lt;div className="sku-selector__pricing"&gt;
+        {installmentPlan.listPrice &gt; installmentPlan.effectivePrice &amp;&amp; (
+          &lt;span className="price-old"&gt;De R$ {installmentPlan.listPrice.toFixed(2)}&lt;/span&gt;
+        )}
+        &lt;strong className="price-pix"&gt;
+          R$ {installmentPlan.pixPrice.toFixed(2)} &lt;span&gt;no PIX (5% off)&lt;/span&gt;
+        &lt;/strong&gt;
+        &lt;p className="price-installments"&gt;
+          ou R$ {installmentPlan.effectivePrice.toFixed(2)} em até{' '}
+          &lt;strong&gt;
+            {installmentPlan.maxInstallments}x de R$ {installmentPlan.installmentValue.toFixed(2)}
+          &lt;/strong&gt;{' '}
+          sem juros
+        &lt;/p&gt;
+        &lt;span
+          className={`stock-badge ${
+            installmentPlan.inStock ? 'stock-badge--in' : 'stock-badge--out'
+          }`}
+        &gt;
+          {installmentPlan.inStock ? 'Em estoque' : 'Produto indisponível nesta voltagem/cor'}
+        &lt;/span&gt;
+      &lt;/div&gt;
+
+      &lt;div className="sku-selector__options" role="radiogroup" aria-label="Opções de Voltagem e Cor"&gt;
+        {skus.map((sku) =&gt; {
+          const isSelected = sku.repositoryId === activeSku.repositoryId;
+          return (
+            &lt;button
+              key={`${product.id}-${sku.repositoryId}`}
+              type="button"
+              role="radio"
+              aria-checked={isSelected}
+              className={`sku-pill ${isSelected ? 'sku-pill--selected' : ''} ${
+                !sku.inStock ? 'sku-pill--disabled' : ''
+              }`}
+              onClick={() =&gt; handleSkuClick(sku.repositoryId)}
+            &gt;
+              {sku.color ? `${sku.color} - ` : ''}
+              {sku.voltage || sku.displayName}
+            &lt;/button&gt;
+          );
+        })}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 1.2:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Stale Closure em <code>useEffect</code>, <code>setInterval</code> ou Event Listeners:</strong> Omitir <code>skuId</code> ou <code>cep</code> do array de dependências do <code>useEffect</code> (ou desabilitar a regra <code>react-hooks/exhaustive-deps</code> do ESLint) faz o callback capturar a variável congelada da primeira renderização. O cliente troca para <code>220V</code>, mas o efeito continua enviando o ID de <code>110V</code>.</li>
+            <li><strong>Pitfall 2 — Tratar <code>AbortError</code> como erro de falha de API:</strong> Quando <code>controller.abort()</code> é chamado no cleanup do <code>useEffect</code>, a Promise do <code>fetch</code> rejeita com <code>err.name === 'AbortError'</code>. Se o bloco <code>catch</code> não fizer <code>if (err.name === 'AbortError') return;</code>, a interface piscará uma mensagem falsa de erro (<em>"Não foi possível calcular o frete"</em>) toda vez que o usuário trocar de SKU rapidamente.</li>
+            <li><strong>Pitfall 3 — Over-engineering com <code>useMemo</code> e <code>useCallback</code> em elementos nativos triviais:</strong> Envolver <code>const fullName = useMemo(() =&gt; `${first} ${last}`, [first, last])</code> ou criar <code>useCallback</code> para um <code>&lt;button onClick={...}&gt;</code> HTML nativo custa mais caro (alocação de array de dependências + comparação <code>Object.is</code> em cada render) do que a operação em si. Reserve-os para cálculos estruturados, dependências de hooks ou componentes filhos envelopados em <code>React.memo</code>.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Hooks Essenciais do React 18 em Produção</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Hook</th>
+                <th>Assinatura Canônica</th>
+                <th>Dispara Re-render?</th>
+                <th>Caso de Uso Real no Storefront OSF</th>
+                <th>Armadilha Clássica em Produção</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>useState</code></strong></td>
+                <td><code>const [v, setV] = useState(init)</code></td>
+                <td><strong>Sim</strong> (quando <code>!Object.is(prev, next)</code>)</td>
+                <td>Guardar SKU selecionado pelo usuário ou abertura de modal de parcelamento</td>
+                <td>Inicializar com prop (<code>useState(props.sku)</code>) sem tratar troca de produto (<strong>ADR 015</strong>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>useEffect</code></strong></td>
+                <td><code>useEffect(() =&gt; { ...; return cleanup; }, [deps])</code></td>
+                <td><strong>Não diretamente</strong> (roda <em>após</em> o paint do browser)</td>
+                <td>Disparar cotação de frete c/ <code>AbortController</code>, registrar listener de scroll</td>
+                <td>Esquecer <code>controller.abort()</code> no cleanup causando <em>Race Condition</em> entre SKUs</td>
+            </tr>
+            <tr>
+                <td><strong><code>useRef</code></strong></td>
+                <td><code>const ref = useRef(initialValue)</code></td>
+                <td><strong>Jamais</strong> (<code>ref.current = x</code> é silencioso)</td>
+                <td>Focar input de CEP, controlar instância imperativa do <code>&lt;Swiper&gt;</code>, guardar timer ID</td>
+                <td>Ler ou escrever <code>ref.current</code> durante o render esperando que a tela atualize</td>
+            </tr>
+            <tr>
+                <td><strong><code>useMemo</code></strong></td>
+                <td><code>const val = useMemo(() =&gt; compute(), [deps])</code></td>
+                <td><strong>Não</strong> (executa síncronamente durante o render)</td>
+                <td>Derivar tabela de parcelamento, filtrar lista grande de lojas para retirada</td>
+                <td>Usar <code>useMemo</code> para disparar efeitos colaterais (chamadas HTTP ou mutação global)</td>
+            </tr>
+            <tr>
+                <td><strong><code>useCallback</code></strong></td>
+                <td><code>const fn = useCallback((a) =&gt; ..., [deps])</code></td>
+                <td><strong>Não</strong> (estabiliza referência de função)</td>
+                <td>Passar handler para cards memoizados (<code>React.memo</code>) ou dependências de <code>useEffect</code></td>
+                <td>Omitir dependências internas da função, gerando <em>Stale Closure</em> ao clicar no botão</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/plugins/hooks/useShippingQuote.js</code> e <code>src/plugins/components/pdp/SkuVariantSelector.jsx</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar o hook <code>useShippingQuote</code> com <code>AbortController</code> e tratamento silencioso de <code>AbortError</code>.</li>
+                <li>Implementar o componente <code>SkuVariantSelector</code> que permite alternar entre variantes de cor e voltagem (<code>110V</code> / <code>220V</code>, <code>Branco</code> / <code>Inox</code>), recalculando instantaneamente o preço à vista no PIX, o plano de parcelamento e a disponibilidade em estoque, além de cancelar imediatamente qualquer cálculo de frete da variante anterior que ainda esteja em voo.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom1-mod1-3"></span>
+    <h2>4. Módulo 1.3 — Estado Derivado e Posse de Estado — Padrão ADR 015</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que o ADR 015 é a Regra Mais Importante da PDP no Storefront?</strong></h4>
+    <h4>Como vimos no Módulo 1.1, o roteador do <strong>Oracle CX Commerce (OSF)</strong> reutiliza a instância montada dos widgets da PDP ao navegar de um <strong>Produto A (<code>prod101</code>)</strong> para um <strong>Produto B (<code>prod202</code>)</strong>.</h4>
+    <h4>Quando um desenvolvedor constrói um widget da PDP da maneira ingênua tradicional, dois bugs graves acontecem em produção:</h4>
+
+    <ol>
+        <li><strong>Bug 1 — Espelhamento de Props em <code>useState</code> (Estado Congelado):</strong>
+            <pre><code>// ANTI-PADRÃO FATAL NO OSF:
+const [selectedSkuId, setSelectedSkuId] = useState(props.product.childSKUs[0].repositoryId);</code></pre>
+            O argumento passado para <code>useState(...)</code> <strong>só é lido pelo React na primeira montagem do widget</strong>. Quando o usuário navega da Geladeira (<code>prod101</code>, SKU <code>sku-gel-110</code>) para o Fogão (<code>prod202</code>, SKUs <code>sku-fog-inox</code> e <code>sku-fog-branco</code>), o componente <strong>não desmonta</strong>. Resultado: <code>selectedSkuId</code> continua valendo <code>'sku-gel-110'</code> dentro da página do Fogão!
+        </li>
+        <li><strong>Bug 2 — Limpeza Tardia via <code>useEffect</code> (Flash de Dado Obsoleto &amp; Promises Órfãs):</strong>
+            Para tentar corrigir o Bug 1, muitos desenvolvedores escrevem um <code>useEffect</code> para limpar o estado quando <code>product.id</code> muda:
+            <pre><code>// AINDA VULNERÁVEL A VAZAMENTO ENTRE PRODUTOS:
+useEffect(() =&gt; {
+  setShippingOptions([]);
+  setReviews([]);
+}, [product.id]);</code></pre>
+            Por que isso falha em produção?
+            <ul>
+                <li><strong>Primeiro:</strong> o <code>useEffect</code> só roda <strong>depois</strong> que o React já renderizou e pintou o <strong>Produto B</strong> na tela! Ou seja, no primeiro render do Produto B, a variável <code>shippingOptions</code> ainda contém o frete de R$ 19,90 do Produto A!</li>
+                <li><strong>Segundo:</strong> se uma chamada assíncrona (de uma Action Redux, SDK de avaliações ou Promise sem <code>AbortController</code>) iniciada no Produto A resolver alguns milissegundos <em>depois</em> da troca para o Produto B, ela chamará <code>setShippingOptions(dadosDoProdutoA)</code> quando o usuário já está olhando para o Produto B!</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h4><strong>A Solução Arquitetural do ADR 015: Carimbo de Posse (<code>ownerProductId</code>) + Validação Síncrona no Render:</strong></h4>
+    <h4>O <strong>ADR 015</strong> estabelece duas leis inegociáveis para qualquer componente de PDP:</h4>
+    <ol>
+        <li><strong>Lei do Estado Derivado:</strong> Nunca copie <code>props</code> para dentro de <code>useState</code>. Preço ativo, desconto percentual, SKU padrão e disponibilidade devem ser derivados <strong>durante o render</strong> diretamente de <code>props.product</code> combinados com a intenção do usuário.</li>
+        <li><strong>Lei da Posse de Estado (<code>ownerProductId</code>):</strong> Todo estado local ou assíncrono na PDP (SKU escolhido, cotação de frete, lista de avaliações, foto ativa da galeria) deve ser armazenado junto com o ID do produto dono daquele estado: <code>{ ownerProductId: product.id, data: ... }</code>. Durante o <strong>render (de forma 100% síncrona)</strong>, o componente verifica:
+            <pre><code>const effectiveData = state.ownerProductId === product.id ? state.data : initialFallback;</code></pre>
+            Se <code>product.id</code> mudou de <code>'prod101'</code> para <code>'prod202'</code>, no <strong>exato mesmo microssegundo do primeiro render de <code>'prod202'</code></strong>, <code>state.ownerProductId === product.id</code> avalia para <code>false</code> e os dados de <code>'prod101'</code> são ignorados instantaneamente — sem depender de <code>useEffect</code> e sem chance de vazamento visual!
+        </li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Hook <code>useProductScopedState</code> (ADR 015) e Blindagem de Frete/Galeria/SKU</strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/plugins/hooks/useProductScopedState.js
+import { useState, useCallback } from 'react';
+
+/**
+ * Padrão Oficial ADR 015 — State Ownership &amp; Anti-Stale State na PDP.
+ * Carimba todo estado local/assíncrono com `ownerProductId` e valida a posse
+ * SÍNCRONAMENTE durante o render, impedindo que dados do Produto A apareçam
+ * nem por 1 frame na tela do Produto B.
+ *
+ * @param {string} currentProductId - ID do produto atualmente ativo nas props da PDP
+ * @param {*} initialData - Valor padrão seguro quando o estado pertence a outro produto
+ */
+export function useProductScopedState(currentProductId, initialData = null) {
+  const [scopedState, setScopedState] = useState(() =&gt; ({
+    ownerProductId: currentProductId,
+    data: initialData,
+  }));
+
+  // VALIDAÇÃO SÍNCRONA NO RENDER:
+  // Se o usuário acabou de navegar do Produto A para o Produto B, isOwner é false
+  // imediatamente no primeiro render do Produto B (antes de qualquer useEffect rodar!).
+  const isOwner = Boolean(currentProductId) &amp;&amp; scopedState.ownerProductId === currentProductId;
+  const safeData = isOwner ? scopedState.data : initialData;
+
+  /**
+   * Setter blindado: aceita um valor direto, um updater funcional `prev =&gt; next`,
+   * e opcionalmente valida o `targetProductId` de uma resposta assíncrona para
+   * descartar Promises órfãs que resolveram após a navegação.
+   */
+  const setScopedData = useCallback(
+    (nextDataOrUpdater, targetProductId = currentProductId) =&gt; {
+      // Se uma Promise atrasada do Produto A tentar gravar quando já estamos no Produto B,
+      // bloqueamos a gravação imediatamente!
+      if (targetProductId !== currentProductId) {
+        return;
+      }
+
+      setScopedState((prev) =&gt; {
+        const baseData = prev.ownerProductId === currentProductId ? prev.data : initialData;
+        const resolvedData =
+          typeof nextDataOrUpdater === 'function'
+            ? nextDataOrUpdater(baseData)
+            : nextDataOrUpdater;
+
+        return {
+          ownerProductId: currentProductId,
+          data: resolvedData,
+        };
+      });
+    },
+    [currentProductId, initialData]
+  );
+
+  return [safeData, setScopedData, isOwner];
+}</code></pre>
+
+    <h4><strong>Aplicando o <code>useProductScopedState</code> para Blindar SKU, Galeria e Frete na PDP:</strong></h4>
+    <pre><code>// ecommerce-lab/storefront/src/plugins/components/pdp/Adr015ProtectedPdpSection.jsx
+import React from 'react';
+import { useProductScopedState } from '../../hooks/useProductScopedState';
+import { useShippingQuote } from '../../hooks/useShippingQuote';
+
+export function Adr015ProtectedPdpSection({ product, cep, customFetcher }) {
+  // 1. SKU selecionado blindado pelo ADR 015 (null = assume o 1º SKU do produto atual)
+  const [userSelectedSkuId, setUserSelectedSkuId] = useProductScopedState(product.id, null);
+
+  // Estado Derivado SÍNCRONO no render: nunca fica preso no SKU do produto anterior!
+  const defaultSku = product.childSKUs?.[0] || null;
+  const activeSku =
+    product.childSKUs?.find((s) =&gt; s.repositoryId === userSelectedSkuId) || defaultSku;
+
+  // 2. Foto ativa da galeria blindada pelo ADR 015
+  const [selectedImagePath, setSelectedImagePath] = useProductScopedState(product.id, null);
+  const activeImagePath = selectedImagePath || activeSku?.images?.[0]?.path || null;
+
+  // 3. Cotação de frete com validação dupla: AbortController + Carimbo síncrono de ownerKey
+  const rawQuote = useShippingQuote(product.id, activeSku?.repositoryId, cep, customFetcher);
+  const cleanCep = (cep || '').replace(/\D/g, '');
+  const expectedQuoteOwnerKey = `${product.id}:${activeSku?.repositoryId}:${cleanCep}`;
+
+  // Se rawQuote.ownerKey ainda pertence ao Produto A (ou SKU A), o render enxerga lista vazia na hora!
+  const isQuoteOwnedByCurrentContext = rawQuote.ownerKey === expectedQuoteOwnerKey;
+  const safeShippingOptions = isQuoteOwnedByCurrentContext ? rawQuote.options : [];
+  const safeShippingLoading = isQuoteOwnedByCurrentContext ? rawQuote.loading : false;
+  const safeShippingError = isQuoteOwnedByCurrentContext ? rawQuote.error : null;
+
+  return (
+    &lt;div className="adr015-pdp-guard" data-active-product={product.id} data-active-sku={activeSku?.repositoryId}&gt;
+      &lt;h2&gt;{product.displayName}&lt;/h2&gt;
+      &lt;p className="active-sku-label"&gt;
+        Variante ativa: &lt;strong&gt;{activeSku?.displayName}&lt;/strong&gt; (Foto: &lt;code&gt;{activeImagePath}&lt;/code&gt;)
+      &lt;/p&gt;
+
+      &lt;div className="sku-buttons"&gt;
+        {product.childSKUs?.map((sku) =&gt; (
+          &lt;button
+            key={`${product.id}-${sku.repositoryId}`}
+            type="button"
+            onClick={() =&gt; setUserSelectedSkuId(sku.repositoryId, product.id)}
+            aria-pressed={activeSku?.repositoryId === sku.repositoryId}
+          &gt;
+            {sku.displayName} — R$ {(sku.salePrice ?? sku.listPrice).toFixed(2)}
+          &lt;/button&gt;
+        ))}
+      &lt;/div&gt;
+
+      &lt;div className="shipping-results" aria-live="polite"&gt;
+        {safeShippingLoading &amp;&amp; &lt;p&gt;Calculando frete para {product.displayName}...&lt;/p&gt;}
+        {safeShippingError &amp;&amp; &lt;p role="alert"&gt;{safeShippingError}&lt;/p&gt;}
+        {!safeShippingLoading &amp;&amp; safeShippingOptions.length &gt; 0 &amp;&amp; (
+          &lt;ul&gt;
+            {safeShippingOptions.map((opt) =&gt; (
+              &lt;li key={`${expectedQuoteOwnerKey}-${opt.modalidade}`}&gt;
+                &lt;strong&gt;{opt.modalidade}&lt;/strong&gt;: R$ {Number(opt.valor).toFixed(2)} (até {opt.prazoDias} dias úteis)
+              &lt;/li&gt;
+            ))}
+          &lt;/ul&gt;
+        )}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 1.3:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Espelhar props diretamente em state (<code>const [price, setPrice] = useState(props.product.salePrice)</code>):</strong> Nunca armazene em <code>useState</code> um valor que pode ser calculado diretamente a partir de <code>props.product</code> e <code>activeSkuId</code>. Duplicar dados da prop no state cria duas fontes da verdade que inevitavelmente divergem na navegação entre produtos.</li>
+            <li><strong>Pitfall 2 — Confiar apenas em <code>useEffect(() =&gt; reset(), [product.id])</code> para limpar dados sensíveis:</strong> Como o <code>useEffect</code> é executado <em>após</em> a fase de renderização e pintura, durante o primeiro ciclo de render do Produto B o usuário (e qualquer script de Analytics ou JSON-LD client-side) lerá o preço, o frete ou as avaliações do Produto A.</li>
+            <li><strong>Pitfall 3 — Promises órfãs sem verificação de <code>targetProductId === currentProductId</code>:</strong> Se uma biblioteca de terceiros não suportar <code>AbortController</code>, a Promise continuará rodando após a troca de produto. Carimbar o estado com <code>ownerProductId</code> e exigir igualdade síncrona no render neutraliza 100% das respostas atrasadas.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Abordagens de Gerenciamento de Estado na Troca de Produto (PDP OSF)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Abordagem</th>
+                <th>Comportamento no 1º Render do Produto B</th>
+                <th>Proteção contra Promise Atrasada do Produto A</th>
+                <th>Complexidade e Manutenção</th>
+                <th>Conformidade com ADR 015</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>1. <code>useState(props.product.x)</code> Puro</strong></td>
+                <td><strong>Quebrado:</strong> Permanece congelado eternamente nos dados do Produto A</td>
+                <td><strong>Nenhuma:</strong> Exibe frete/avaliações do Produto A no Produto B</td>
+                <td>Baixa, porém incorreta</td>
+                <td><strong>Reprovado (Bug Crítico)</strong></td>
+            </tr>
+            <tr>
+                <td><strong>2. Reset via <code>useEffect([product.id])</code></strong></td>
+                <td><strong>Vaza por 1 frame:</strong> Renderiza o Produto B com estado residual do Produto A antes do efeito rodar</td>
+                <td><strong>Parcial/Frágil:</strong> Depende de <code>AbortController</code> perfeito em 100% das chamadas</td>
+                <td>Média (exige múltiplos efeitos de limpeza sincronizados)</td>
+                <td><strong>Insuficiente</strong></td>
+            </tr>
+            <tr>
+                <td><strong>3. Forçar <code>&lt;Pdp key={product.id} /&gt;</code> na Raiz</strong></td>
+                <td><strong>Limpo, mas caro:</strong> Desmonta e reconstrói toda a árvore de widgets do layout OSF</td>
+                <td><strong>Alta</strong> (desmonta componentes filhos)</td>
+                <td>Nem sempre possível no container nativo do Oracle OSF</td>
+                <td><strong>Inviável em widgets OSF de layout fixo</strong></td>
+            </tr>
+            <tr>
+                <td><strong>4. Estado Derivado + Carimbo Síncrono (<code>ownerProductId</code> — ADR 015)</strong></td>
+                <td><strong>100% Limpo no 1º Render:</strong> Descarta estado do Produto A síncronamente durante o render</td>
+                <td><strong>Blindagem Total:</strong> <code>ownerKey === currentKey</code> bloqueia qualquer payload órfão</td>
+                <td>Baixa e reutilizável via <code>useProductScopedState</code></td>
+                <td><strong>Padrão Oficial Homologado (ADR 015)</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/plugins/hooks/useProductScopedState.js</code> e integração na PDP.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Criar o hook <code>useProductScopedState</code> implementando a validação síncrona de <code>ownerProductId === currentProductId</code> no render.</li>
+                <li>Aplicar o carimbo de posse de estado (<code>ownerProductId</code> / <code>ownerKey</code>) ao SKU selecionado, à foto ativa da galeria, às avaliações e ao resultado de frete da PDP.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom1-mod1-4"></span>
+    <h2>5. Módulo 1.4 — Context API, Custom Hooks e Formulários/Máscaras</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Arquitetura de Contexts e Custom Hooks no Repositório <code>armazem-store</code>:</strong></h4>
+    <h4>Em uma loja real de grande porte, diversas regiões da página precisam acessar e atualizar informações transversais do cliente — como o <strong>CEP atual do usuário</strong> (que afeta o cabeçalho <em>"Enviar para: 64000-000"</em>, o simulador de frete da PDP e a disponibilidade de <em>"Retire na Loja"</em>), além da <strong>Lista de Favoritos (Wishlist)</strong> e do contexto do produto corrente.</h4>
+    <h4>No repositório real (<code>packages/apps/armazem-store</code>), essa camada é organizada em dois diretórios padronizados:</h4>
+    <ul>
+        <li><strong><code>src/plugins/components/contexts/</code>:</strong> Contém os <strong>React Context Providers</strong> de domínio (ex.: <code>CepContext</code>, <code>ProductContext</code>), sempre encapsulando o <code>value</code> com <code>useMemo</code> para evitar que atualizações no componente pai forcem a re-renderização de toda a árvore de consumidores.</li>
+        <li><strong><code>src/plugins/hooks/</code>:</strong> Contém os <strong>Custom Hooks</strong> de negócio reutilizáveis (como <code>product.js</code> e <code>wishlist.js</code>), que abstraem a leitura de contexto, seletores, persistência local e regras de formatação para que os componentes visuais permaneçam enxutos e declarativos.</li>
+    </ul>
+
+    <h4><strong>Formulários Controlados, Máscaras e Bibliotecas Homologadas do Ecossistema:</strong></h4>
+    <h4>Em fluxos críticos de conversão (Simulador de Frete, Cadastro Rápido OTP, Avaliação de Produto com Foto e Galeria de Imagens), erros de digitação do cliente derrubam a conversão ou enviam payloads inválidos para a API <code>/integracao/*</code>. O storefront utiliza quatro ferramentas homologadas:</h4>
+    <ol>
+        <li><strong><code>react-input-mask</code>:</strong> Aplica máscaras de entrada em tempo real para <strong>CEP (<code>99999-999</code>)</strong>, <strong>CPF (<code>999.999.999-99</code>)</strong> e <strong>Celular (<code>(99) 99999-9999</code>)</strong>, mantendo o input controlado pelo React e expondo teclado numérico (<code>inputMode="numeric"</code>) em dispositivos móveis.</li>
+        <li><strong><code>mailcheck</code>:</strong> Detecta erros de digitação em domínios de e-mail (ex.: o cliente digita <code>maria@gnail.com</code> ou <code>joao@hotmial.com</code>) e sugere interativamente <em>"Você quis dizer maria@gmail.com?"</em> antes de disparar o código OTP por e-mail.</li>
+        <li><strong><code>react-dropzone</code>:</strong> Gerencia upload <em>drag-and-drop</em> com validação imediata de MIME type (<code>image/jpeg</code>, <code>image/png</code>, <code>image/webp</code>) e tamanho máximo (ex.: 5MB) para envio de fotos em avaliações de produtos ou comprovantes de atendimento.</li>
+        <li><strong><code>swiper</code> (<code>swiper/react</code>):</strong> Motor de carrosséis touch-friendly para a galeria de fotos da PDP e vitrines horizontais, exigindo sincronização de ciclo de vida na troca de produto/SKU.</li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: <code>CepProvider</code> Memoizado, Custom Hooks (<code>wishlist.js</code>) e Formulários com <code>react-input-mask</code> e <code>mailcheck</code></strong></h4>
+    <pre><code>// 1. ecommerce-lab/storefront/src/plugins/components/contexts/CepContext.jsx
+import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
+
+const CepContext = createContext(null);
+
+export function CepProvider({ initialCep = '', children }) {
+  const [cep, setCepState] = useState(initialCep);
+
+  const setCep = useCallback((nextCep) =&gt; {
+    setCepState(nextCep);
+  }, []);
+
+  const cleanCep = useMemo(() =&gt; (cep || '').replace(/\D/g, ''), [cep]);
+  const isValidCep = cleanCep.length === 8;
+
+  // CRÍTICO: Memoizar o objeto value impede que todos os consumidores de useUserCep()
+  // sofram re-render quando o componente ancestral do Provider re-renderizar por outro motivo.
+  const contextValue = useMemo(
+    () =&gt; ({
+      cep,
+      cleanCep,
+      isValidCep,
+      setCep,
+    }),
+    [cep, cleanCep, isValidCep, setCep]
+  );
+
+  return &lt;CepContext.Provider value={contextValue}&gt;{children}&lt;/CepContext.Provider&gt;;
+}
+
+export function useUserCep() {
+  const context = useContext(CepContext);
+  if (!context) {
+    throw new Error('useUserCep deve ser consumido dentro de um &lt;CepProvider&gt;.');
+  }
+  return context;
+}</code></pre>
+
+    <pre><code>// 2. ecommerce-lab/storefront/src/plugins/hooks/wishlist.js
+import { useState, useCallback, useMemo } from 'react';
+
+/**
+ * Custom Hook de Lista de Favoritos (src/plugins/hooks/wishlist.js)
+ * Mantém estado normalizado por productId + skuId.
+ */
+export function useWishlist(initialItems = []) {
+  const [itemsById, setItemsById] = useState(() =&gt; {
+    const map = {};
+    initialItems.forEach((item) =&gt; {
+      map[item.productId] = item;
+    });
+    return map;
+  });
+
+  const toggleWishlistItem = useCallback((productId, skuId) =&gt; {
+    setItemsById((prev) =&gt; {
+      const next = { ...prev };
+      if (next[productId]) {
+        delete next[productId];
+      } else {
+        next[productId] = {
+          productId,
+          skuId,
+          addedAt: new Date().toISOString(),
+        };
+      }
+      return next;
+    });
+  }, []);
+
+  const isInWishlist = useCallback(
+    (productId) =&gt; Boolean(itemsById[productId]),
+    [itemsById]
+  );
+
+  const allWishlistIds = useMemo(() =&gt; Object.keys(itemsById), [itemsById]);
+
+  return {
+    itemsById,
+    allWishlistIds,
+    toggleWishlistItem,
+    isInWishlist,
+  };
+}</code></pre>
+
+    <pre><code>// 3. ecommerce-lab/storefront/src/plugins/components/pdp/ShippingCepForm.jsx
+import React, { useState } from 'react';
+import InputMask from 'react-input-mask';
+import mailcheck from 'mailcheck';
+import { useUserCep } from '../contexts/CepContext';
+
+const BR_EMAIL_DOMAINS = [
+  'gmail.com',
+  'hotmail.com',
+  'outlook.com',
+  'yahoo.com.br',
+  'uol.com.br',
+  'icloud.com',
+];
+
+export function ShippingCepForm({ onSubmitCep, loading }) {
+  const { cep, cleanCep, isValidCep, setCep } = useUserCep();
+  const [touched, setTouched] = useState(false);
+
+  const handleSubmit = (event) =&gt; {
+    event.preventDefault();
+    setTouched(true);
+    if (isValidCep &amp;&amp; !loading) {
+      onSubmitCep(cleanCep);
+    }
+  };
+
+  const showError = touched &amp;&amp; cleanCep.length &gt; 0 &amp;&amp; !isValidCep;
+
+  return (
+    &lt;form onSubmit={handleSubmit} className="shipping-cep-form" aria-label="Simulador de Frete por CEP"&gt;
+      &lt;label htmlFor="pdp-cep-input" className="shipping-cep-form__label"&gt;
+        Calcular frete e prazo de entrega:
+      &lt;/label&gt;
+      &lt;div className="shipping-cep-form__row"&gt;
+        &lt;InputMask
+          mask="99999-999"
+          maskChar={null}
+          value={cep}
+          onChange={(e) =&gt; setCep(e.target.value)}
+          onBlur={() =&gt; setTouched(true)}
+        &gt;
+          {(inputProps) =&gt; (
+            &lt;input
+              {...inputProps}
+              id="pdp-cep-input"
+              type="tel"
+              inputMode="numeric"
+              autoComplete="postal-code"
+              placeholder="00000-000"
+              aria-invalid={showError}
+              aria-describedby={showError ? 'pdp-cep-error' : undefined}
+              className="shipping-cep-form__input"
+            /&gt;
+          )}
+        &lt;/InputMask&gt;
+
+        &lt;button
+          type="submit"
+          className="shipping-cep-form__submit"
+          disabled={!isValidCep || loading}
+        &gt;
+          {loading ? 'Calculando...' : 'Calcular'}
+        &lt;/button&gt;
+      &lt;/div&gt;
+
+      {showError &amp;&amp; (
+        &lt;span id="pdp-cep-error" role="alert" className="shipping-cep-form__error"&gt;
+          Informe um CEP válido com 8 dígitos (ex.: 64000-000).
+        &lt;/span&gt;
+      )}
+    &lt;/form&gt;
+  );
+}
+
+/**
+ * Input de E-mail com sugestão inteligente via mailcheck (para alertas de estoque e login OTP)
+ */
+export function SmartEmailInput({ email, onChangeEmail }) {
+  const [suggestion, setSuggestion] = useState(null);
+
+  const handleBlur = () =&gt; {
+    mailcheck.run({
+      email,
+      domains: BR_EMAIL_DOMAINS,
+      suggested: (suggestedObj) =&gt; setSuggestion(suggestedObj.full),
+      empty: () =&gt; setSuggestion(null),
+    });
+  };
+
+  return (
+    &lt;div className="smart-email-field"&gt;
+      &lt;input
+        type="email"
+        value={email}
+        onChange={(e) =&gt; {
+          onChangeEmail(e.target.value);
+          setSuggestion(null);
+        }}
+        onBlur={handleBlur}
+        placeholder="seuemail@exemplo.com.br"
+      /&gt;
+      {suggestion &amp;&amp; (
+        &lt;button
+          type="button"
+          className="smart-email-field__suggestion"
+          onClick={() =&gt; {
+            onChangeEmail(suggestion);
+            setSuggestion(null);
+          }}
+        &gt;
+          Você quis dizer &lt;strong&gt;{suggestion}&lt;/strong&gt;? Clique para corrigir.
+        &lt;/button&gt;
+      )}
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 1.4:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Passar objeto literal direto no Provider (<code>&lt;CepContext.Provider value={{ cep, setCep }}&gt;</code>):</strong> Em JavaScript, <code>{} !== {}</code>. Cada vez que o componente acima do Provider re-renderizar, um novo objeto <code>value</code> será alocado, forçando <strong>todos os componentes que chamam <code>useContext(CepContext)</code></strong> a re-renderizarem, ignorando <code>React.memo</code> intermediários. Sempre envolva o <code>value</code> em <code>useMemo</code>.</li>
+            <li><strong>Pitfall 2 — Colocar estados de alta frequência (ex.: coordenadas de mouse ou input de busca digitando letra a letra) no mesmo Contexto global da loja:</strong> Faz dezenas de widgets da página re-renderizarem a cada tecla pressionada. Separe contextos por domínio e frequência de atualização (<code>CepContext</code> separado de <code>SearchAutocompleteContext</code>).</li>
+            <li><strong>Pitfall 3 — Instância imperativa do <code>&lt;Swiper&gt;</code> não resetada na troca de Produto/SKU:</strong> O Swiper mantém internamente o índice do slide ativo (<code>activeIndex</code>) fora do React. Se o usuário arrastar até a foto 4 do Produto A e abrir o Produto B, o Swiper continuará na foto 4! Use <code>key={`${product.id}-${activeSku.repositoryId}`}</code> no componente <code>&lt;Swiper&gt;</code> ou chame <code>swiperRef.current?.slideTo(0, 0)</code> ao trocar de produto/variante.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Ferramental de UI, Contexts e Formulários no Storefront OSF</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Ferramenta / Padrão</th>
+                <th>Onde Reside no Repositório</th>
+                <th>Problema de E-commerce que Resolve</th>
+                <th>Regra de Ouro em Produção</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Context API + <code>useMemo</code></strong></td>
+                <td><code>src/plugins/components/contexts/</code></td>
+                <td>Compartilhar CEP do cliente e contexto de produto entre Header, PDP e Modal de Lojas sem <em>Prop Drilling</em></td>
+                <td>Sempre memoizar <code>value</code> com <code>useMemo</code> e validar presença do Provider no custom hook</td>
+            </tr>
+            <tr>
+                <td><strong>Custom Hooks de Domínio</strong></td>
+                <td><code>src/plugins/hooks/</code> (<code>product.js</code>, <code>wishlist.js</code>)</td>
+                <td>Isolar lógica de seleção de variante, posse de estado (ADR 015) e favoritos fora do JSX</td>
+                <td>Retornar API semântica estável (funções envolvidas em <code>useCallback</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>react-input-mask</code></strong></td>
+                <td>Simulador de Frete, Checkout e OTP</td>
+                <td>Garantir formatação exata de CEP (<code>99999-999</code>), CPF e Celular com teclado numérico mobile (<code>inputMode="numeric"</code>)</td>
+                <td>Sanitizar com <code>.replace(/\D/g, '')</code> antes de validar os 8 dígitos e chamar a API</td>
+            </tr>
+            <tr>
+                <td><strong><code>mailcheck</code></strong></td>
+                <td>Alertas de "Avise-me" e Login OTP</td>
+                <td>Evitar perda de códigos OTP ou comprovantes por erro de digitação em domínios (<code>gnail.com</code> &rarr; <code>gmail.com</code>)</td>
+                <td>Acionar no evento <code>onBlur</code> com lista de domínios brasileiros (<code>uol.com.br</code>, <code>gmail.com</code>, etc.)</td>
+            </tr>
+            <tr>
+                <td><strong><code>react-dropzone</code></strong></td>
+                <td>Avaliações com Foto / SAC</td>
+                <td>Upload de fotos de clientes na PDP com validação de extensão e limite de tamanho no cliente</td>
+                <td>Rejeitar arquivos &gt; 5MB ou fora de <code>image/jpeg</code>, <code>image/png</code>, <code>image/webp</code> antes do upload</td>
+            </tr>
+            <tr>
+                <td><strong><code>swiper</code></strong></td>
+                <td>Galeria da PDP e Vitrines</td>
+                <td>Carrossel touch com suporte a paginação, miniaturas (<em>thumbs</em>) e navegação por teclado</td>
+                <td>Resetar para o slide <code>0</code> ao trocar de Produto/SKU usando <code>key</code> composta estável</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/storefront/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/storefront/src/plugins/components/contexts/CepContext.jsx</code>, <code>src/plugins/hooks/product.js</code>, <code>src/plugins/hooks/wishlist.js</code> e <code>src/plugins/components/pdp/ShippingCepForm.jsx</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Provider <code>CepProvider</code> com <code>useMemo</code> compartilhando o CEP digitado pelo usuário.</li>
+                <li>Custom Hooks <code>useProductVariant</code> (<code>product.js</code>) e <code>useWishlist</code> (<code>wishlist.js</code>).</li>
+                <li>Componente <code>ShippingCepForm</code> com máscara <code>99999-999</code> via <code>react-input-mask</code> e galeria de fotos da PDP resetada automaticamente na troca de variante ou produto.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="ecom1-lab"></span>
+        <h2>6. Projeto Prático 1: Mini-PDP (Página de Produto) com Troca de SKU e Simulador de Frete</h2>
+
+        <h3>6.1 Objetivo e Contexto de Engenharia</h3>
+        <h4>Construir, dentro de <code>ecommerce-lab/storefront/</code>, uma <strong>Mini-PDP (Página de Detalhe de Produto)</strong> completa em <strong>React 18</strong> que reproduz fielmente a arquitetura do Storefront Armazém Paraíba (<code>osf/workspace</code>):</h4>
+        <ul>
+            <li>Permite alternar entre <strong>produtos distintos</strong> (ex.: <em>Geladeira Frost Free 375L</em> &harr; <em>Fogão 5 Bocas Mesa de Vidro</em>) <strong>sem desmontar o componente principal da PDP</strong>.</li>
+            <li>Permite alternar entre <strong>variantes/SKUs</strong> (cor/voltagem) recalculando preço à vista no PIX, parcelamento e disponibilidade em estoque como <strong>estado derivado</strong>.</li>
+            <li>Calcula o frete por CEP com máscara (<code>99999-999</code>), cancelamento de chamadas concorrentes via <code>AbortController</code> e <strong>blindagem total do ADR 015</strong>.</li>
+        </ul>
+
+        <h3>6.2 Os 3 Requisitos Obrigatórios de Aceite (Definition of Done)</h3>
+        <ol>
+            <li><strong>Requisito 1 — Seletor de Variante (Cor/Voltagem) com Estado Derivado:</strong> Ao clicar em outro SKU (<code>110V</code> vs. <code>220V</code> ou <code>Preto</code> vs. <code>Inox</code>), a página deve recalcular instantaneamente o preço de tabela (<code>listPrice</code>), preço promocional (<code>salePrice</code>), desconto no PIX, plano de parcelamento sem juros, tag de disponibilidade (<code>Em estoque</code> / <code>Esgotado</code>) e a galeria de fotos com chaves compostas estáveis.</li>
+            <li><strong>Requisito 2 — Simulador de Frete com Máscara e Cancelamento em Voo:</strong> O formulário deve aplicar máscara <code>99999-999</code> (<code>react-input-mask</code>), habilitar o envio apenas com 8 dígitos válidos e realizar a chamada assíncrona de cotação vinculada a um <code>AbortController</code>.</li>
+            <li><strong>Requisito 3 — Desafio ADR 015 (Anti-Stale State Under Race Condition):</strong> Se o usuário digitar um CEP no <strong>Produto A</strong> (cuja resposta de rede demora <code>1.200ms</code>) e clicar imediatamente para abrir o <strong>Produto B</strong> aos <code>200ms</code> (antes da resposta do Produto A chegar), <strong>o frete do Produto A jamais pode aparecer na tela do Produto B</strong> — nem durante o primeiro frame de renderização do Produto B, nem quando o timer de <code>1.200ms</code> expirar.</li>
+        </ol>
+
+        <h3>6.3 Arquitetura de Arquivos do Projeto Prático 1 no Monorepo</h3>
+        <pre><code>ecommerce-lab/storefront/
+├── package.json
+└── src/
+    ├── mocks/
+    │   └── catalogProducts.js                  # Catálogo realista (Geladeira prod101 + Fogão prod202 + Simulador de Latência de Frete)
+    └── plugins/
+        ├── components/
+        │   ├── contexts/
+        │   │   └── CepContext.jsx              # Provider de CEP memoizado
+        │   └── pdp/
+        │       ├── ProductionProductGallery.jsx # Galeria com keys compostas (${product.id}-${sku.id}-${img.path})
+        │       ├── SkuVariantSelector.jsx       # Seletor de cor/voltagem com preço e parcelamento derivados
+        │       ├── ShippingCepForm.jsx          # Input com máscara 99999-999 (react-input-mask)
+        │       └── MiniPdpPage.jsx              # Container principal da PDP (não desmonta na troca de produto!)
+        └── hooks/
+            ├── useProductScopedState.js        # Implementação canônica do ADR 015 (ownerProductId síncrono no render)
+            ├── useShippingQuote.js             # Fetch de frete com AbortController + ownerKey
+            └── wishlist.js                     # Hook de favoritos normalizado por ID</code></pre>
+
+        <h3>6.4 Implementação Completa Integrada (<code>catalogProducts.js</code> + <code>MiniPdpPage.jsx</code>)</h3>
+        <pre><code>// ecommerce-lab/storefront/src/mocks/catalogProducts.js
+export const CATALOG_PRODUCTS = {
+  prod101: {
+    id: 'prod101',
+    displayName: 'Geladeira/Refrigerador Brastemp Frost Free Duplex 375L',
+    brand: 'Brastemp',
+    route: '/produto/geladeira-brastemp-375l/prod101',
+    childSKUs: [
+      {
+        repositoryId: 'sku-gel-110v-br',
+        displayName: 'Branca - 110V',
+        color: 'Branca',
+        voltage: '110V',
+        listPrice: 3499.0,
+        salePrice: 2999.0,
+        inStock: true,
+        quantity: 12,
+        images: [
+          { path: '/img/prod101-br-1.jpg', url: 'https://img.armazem.local/prod101-br-1.jpg', altText: 'Geladeira Branca Frontal' },
+          { path: '/img/prod101-br-2.jpg', url: 'https://img.armazem.local/prod101-br-2.jpg', altText: 'Geladeira Branca Interna' },
+        ],
+      },
+      {
+        repositoryId: 'sku-gel-220v-inox',
+        displayName: 'Inox - 220V',
+        color: 'Inox',
+        voltage: '220V',
+        listPrice: 3699.0,
+        salePrice: 3199.0,
+        inStock: true,
+        quantity: 5,
+        images: [
+          { path: '/img/prod101-inox-1.jpg', url: 'https://img.armazem.local/prod101-inox-1.jpg', altText: 'Geladeira Inox Frontal' },
+          { path: '/img/prod101-inox-2.jpg', url: 'https://img.armazem.local/prod101-inox-2.jpg', altText: 'Geladeira Inox Prateleiras' },
+        ],
+      },
+    ],
+  },
+  prod202: {
+    id: 'prod202',
+    displayName: 'Fogão 5 Bocas Atlas Agile Up Glass Mesa de Vidro',
+    brand: 'Atlas',
+    route: '/produto/fogao-5-bocas-atlas/prod202',
+    childSKUs: [
+      {
+        repositoryId: 'sku-fog-bivolt-preto',
+        displayName: 'Preto - Bivolt',
+        color: 'Preto',
+        voltage: 'Bivolt',
+        listPrice: 1799.0,
+        salePrice: 1499.0,
+        inStock: true,
+        quantity: 20,
+        images: [
+          { path: '/img/prod202-pt-1.jpg', url: 'https://img.armazem.local/prod202-pt-1.jpg', altText: 'Fogão 5 Bocas Preto Frontal' },
+        ],
+      },
+      {
+        repositoryId: 'sku-fog-bivolt-inox',
+        displayName: 'Inox - Bivolt',
+        color: 'Inox',
+        voltage: 'Bivolt',
+        listPrice: 1899.0,
+        salePrice: 1599.0,
+        inStock: false,
+        quantity: 0,
+        images: [
+          { path: '/img/prod202-inox-1.jpg', url: 'https://img.armazem.local/prod202-inox-1.jpg', altText: 'Fogão 5 Bocas Inox Frontal' },
+        ],
+      },
+    ],
+  },
+};
+
+/**
+ * Simulador realista de chamada HTTP de frete com suporte real a AbortSignal.
+ * O Produto A (prod101) demora 1200ms de propósito para testar o Desafio ADR 015!
+ */
+export function simulateShippingApiFetch(url, options = {}) {
+  const { body, signal } = options;
+  const parsed = JSON.parse(body || '{}');
+  const item = parsed.produtos?.[0] || {};
+  const latencyMs = item.productId === 'prod101' ? 1200 : 250;
+
+  return new Promise((resolve, reject) =&gt; {
+    if (signal?.aborted) {
+      const abortErr = new Error('The operation was aborted.');
+      abortErr.name = 'AbortError';
+      reject(abortErr);
+      return;
+    }
+
+    const timerId = setTimeout(() =&gt; {
+      const isProd101 = item.productId === 'prod101';
+      resolve({
+        ok: true,
+        status: 200,
+        json: async () =&gt; ({
+          cep: parsed.cep,
+          productId: item.productId,
+          skuId: item.skuId,
+          opcoes: [
+            {
+              modalidade: isProd101 ? 'Transportadora Pesada Armazém (Geladeira)' : 'Entrega Expressa Armazém (Fogão)',
+              valor: isProd101 ? 89.9 : 34.9,
+              prazoDias: isProd101 ? 6 : 2,
+            },
+            {
+              modalidade: 'Retirada em Loja Física Armazém Paraíba',
+              valor: 0.0,
+              prazoDias: 1,
+            },
+          ],
+        }),
+      });
+    }, latencyMs);
+
+    signal?.addEventListener(
+      'abort',
+      () =&gt; {
+        clearTimeout(timerId);
+        const abortErr = new Error('The operation was aborted.');
+        abortErr.name = 'AbortError';
+        reject(abortErr);
+      },
+      { once: true }
+    );
+  });
+}</code></pre>
+
+        <pre><code>// ecommerce-lab/storefront/src/plugins/components/pdp/MiniPdpPage.jsx
+import React, { useState } from 'react';
+import { CATALOG_PRODUCTS, simulateShippingApiFetch } from '../../../mocks/catalogProducts';
+import { CepProvider, useUserCep } from '../contexts/CepContext';
+import { useProductScopedState } from '../../hooks/useProductScopedState';
+import { useShippingQuote } from '../../hooks/useShippingQuote';
+import { useWishlist } from '../../hooks/wishlist';
+import { ProductionProductGallery } from './ProductionProductGallery';
+import { SkuVariantSelector } from './SkuVariantSelector';
+import { ShippingCepForm } from './ShippingCepForm';
+
+/**
+ * Widget interno da PDP: NÃO desmonta quando o usuário troca de prod101 para prod202!
+ */
+function PdpWidgetContainer({ product }) {
+  const { cleanCep } = useUserCep();
+  const { isInWishlist, toggleWishlistItem } = useWishlist();
+
+  // 1. Posse de Estado (ADR 015): SKU e Foto Ativa escopados ao product.id atual
+  const [selectedSkuId, setSelectedSkuId] = useProductScopedState(product.id, null);
+  const activeSku =
+    product.childSKUs.find((s) =&gt; s.repositoryId === selectedSkuId) || product.childSKUs[0];
+
+  const [selectedImagePath, setSelectedImagePath] = useProductScopedState(product.id, null);
+  const activeImagePath = selectedImagePath || activeSku?.images?.[0]?.path || '';
+
+  // 2. CEP submetido para cálculo de frete escopado ao produto atual (ADR 015)
+  // Se o usuário calculou frete no Produto A e navegou para o Produto B, podemos manter o CEP
+  // global no input, mas o resultado exibido na tela DEVE pertencer exclusivamente ao Produto B!
+  const [submittedCep, setSubmittedCep] = useState('');
+
+  const quoteState = useShippingQuote(
+    product.id,
+    activeSku?.repositoryId,
+    submittedCep,
+    simulateShippingApiFetch
+  );
+
+  // Validação Síncrona de Posse da Cotação no Render (ADR 015):
+  const expectedQuoteKey = `${product.id}:${activeSku?.repositoryId}:${submittedCep}`;
+  const isQuoteOwned = Boolean(submittedCep) &amp;&amp; quoteState.ownerKey === expectedQuoteKey;
+
+  const safeOptions = isQuoteOwned ? quoteState.options : [];
+  const safeLoading = isQuoteOwned ? quoteState.loading : false;
+  const safeError = isQuoteOwned ? quoteState.error : null;
+
+  const favorited = isInWishlist(product.id);
+
+  return (
+    &lt;main className="pdp-widget" data-testid="pdp-widget-instance"&gt;
+      &lt;header className="pdp-widget__header"&gt;
+        &lt;div&gt;
+          &lt;span className="pdp-widget__brand"&gt;{product.brand}&lt;/span&gt;
+          &lt;h1 className="pdp-widget__title"&gt;{product.displayName}&lt;/h1&gt;
+          &lt;small className="pdp-widget__meta"&gt;
+            ID do Produto: &lt;code&gt;{product.id}&lt;/code&gt; | SKU Ativo: &lt;code&gt;{activeSku.repositoryId}&lt;/code&gt;
+          &lt;/small&gt;
+        &lt;/div&gt;
+        &lt;button
+          type="button"
+          className={`wishlist-btn ${favorited ? 'wishlist-btn--active' : ''}`}
+          onClick={() =&gt; toggleWishlistItem(product.id, activeSku.repositoryId)}
+        &gt;
+          {favorited ? '♥ Nos Favoritos' : '♡ Favoritar'}
+        &lt;/button&gt;
+      &lt;/header&gt;
+
+      &lt;div className="pdp-widget__grid"&gt;
+        &lt;ProductionProductGallery
+          product={product}
+          selectedSku={activeSku}
+          activeImagePath={activeImagePath}
+          onSelectImage={(path) =&gt; setSelectedImagePath(path, product.id)}
+        /&gt;
+
+        &lt;div className="pdp-widget__details"&gt;
+          &lt;SkuVariantSelector
+            product={product}
+            selectedSkuId={activeSku.repositoryId}
+            onSelectSku={(skuId) =&gt; setSelectedSkuId(skuId, product.id)}
+          /&gt;
+
+          &lt;section className="pdp-widget__shipping"&gt;
+            &lt;ShippingCepForm
+              loading={safeLoading}
+              onSubmitCep={(validDigits) =&gt; setSubmittedCep(validDigits)}
+            /&gt;
+
+            &lt;div className="pdp-widget__shipping-output" aria-live="polite"&gt;
+              {safeLoading &amp;&amp; (
+                &lt;p data-testid="shipping-loading"&gt;
+                  Consultando transportadoras para &lt;strong&gt;{product.displayName}&lt;/strong&gt; ({activeSku.displayName})...
+                &lt;/p&gt;
+              )}
+
+              {safeError &amp;&amp; (
+                &lt;p role="alert" data-testid="shipping-error"&gt;
+                  {safeError}
+                &lt;/p&gt;
+              )}
+
+              {!safeLoading &amp;&amp; safeOptions.length &gt; 0 &amp;&amp; (
+                &lt;ul className="shipping-list" data-testid="shipping-options-list"&gt;
+                  {safeOptions.map((opt) =&gt; (
+                    &lt;li key={`${expectedQuoteKey}-${opt.modalidade}`} className="shipping-list__item"&gt;
+                      &lt;span&gt;{opt.modalidade}&lt;/span&gt;
+                      &lt;strong&gt;
+                        {opt.valor === 0 ? 'Grátis' : `R$ ${opt.valor.toFixed(2)}`} (em até {opt.prazoDias} dias úteis)
+                      &lt;/strong&gt;
+                    &lt;/li&gt;
+                  ))}
+                &lt;/ul&gt;
+              )}
+            &lt;/div&gt;
+          &lt;/section&gt;
+        &lt;/div&gt;
+      &lt;/div&gt;
+    &lt;/main&gt;
+  );
+}
+
+/**
+ * Aplicação Completa do Projeto Prático 1:
+ * Permite trocar entre Produto A (prod101) e Produto B (prod202) sem desmontar &lt;PdpWidgetContainer /&gt;
+ */
+export default function MiniPdpApp() {
+  const [activeProductId, setActiveProductId] = useState('prod101');
+  const activeProduct = CATALOG_PRODUCTS[activeProductId];
+
+  return (
+    &lt;CepProvider initialCep="64000-000"&gt;
+      &lt;div className="ecommerce-lab-shell"&gt;
+        &lt;nav className="product-switcher-bar" aria-label="Simulador de Navegação OSF sem Desmontar PDP"&gt;
+          &lt;span&gt;Navegação OSF (Mesma Instância de PDP):&lt;/span&gt;
+          {Object.values(CATALOG_PRODUCTS).map((prod) =&gt; (
+            &lt;button
+              key={prod.id}
+              type="button"
+              className={prod.id === activeProductId ? 'nav-btn nav-btn--active' : 'nav-btn'}
+              onClick={() =&gt; setActiveProductId(prod.id)}
+            &gt;
+              Abrir {prod.displayName} ({prod.id})
+            &lt;/button&gt;
+          ))}
+        &lt;/nav&gt;
+
+        {/* Repare: NÃO há key={activeProductId} aqui! O componente permanece montado como no OSF real */}
+        &lt;PdpWidgetContainer product={activeProduct} /&gt;
+      &lt;/div&gt;
+    &lt;/CepProvider&gt;
+  );
+}</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>Roteiro de Code Review e Teste de Estresse do Desafio ADR 015:</strong></p>
+            <ol>
+                <li>Abra a Mini-PDP no <strong>Produto A (Geladeira — <code>prod101</code>)</strong> e selecione a variante <strong>Inox - 220V</strong>.</li>
+                <li>Com o CEP <code>64000-000</code> preenchido, clique em <strong>Calcular</strong> (isso inicia uma requisição de <code>1200ms</code> para a Geladeira).</li>
+                <li>Imediatamente (antes de 1 segundo passar), clique na barra superior em <strong>"Abrir Fogão 5 Bocas Atlas (<code>prod202</code>)"</strong>.</li>
+                <li><strong>O que deve acontecer na sua implementação:</strong>
+                    <ul>
+                        <li>No exato frame em que o Fogão aparece, a variante ativa já deve ser <code>sku-fog-bivolt-preto</code> (R$ 1.499,00) — zero vestígio do SKU <code>sku-gel-220v-inox</code> da Geladeira.</li>
+                        <li>A requisição de <code>1200ms</code> da Geladeira é abortada imediatamente pelo cleanup do <code>useEffect</code> (<code>controller.abort()</code>).</li>
+                        <li>Mesmo que uma resposta atrasada da Geladeira chegasse sem abort, a guarda síncrona <code>quoteState.ownerKey === expectedQuoteKey</code> impede que <em>"Transportadora Pesada Armazém (Geladeira) — R$ 89,90"</em> jamais apareça na tela do Fogão!</li>
+                    </ul>
+                </li>
+            </ol>
+        </div>
+    </div>
+</section>
