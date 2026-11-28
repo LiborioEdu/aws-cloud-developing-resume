@@ -1,0 +1,786 @@
+<span class="anchor" id="ecommerce-modulo-7"></span>
+<section data-module-id="ecommerce-modulo-7">
+    <h1>7. Schedule — Tarefas Periódicas e Agendadas com Celery Beat (Trilha 7)</h1>
+
+    <div class="callout-dica">
+        <p><strong>Contexto Arquitetural da Fase 4 (Trilha 7 — O Relógio Distribuído do E-commerce):</strong> No Módulo 6, construímos os workers do Celery que reagem a eventos disparados pelos clientes ou por webhooks. Porém, um grande e-commerce também possui rotinas autônomas que precisam rodar com precisão cirúrgica de relógio: atualizar a cada 10 minutos o ranking dos termos mais buscados (<code>popular-search-terms</code>) e as notas do aplicativo na App Store / Play Store, ou rodar todos os dias às 03:00 da madrugada a rotina que expira cupons promocionais vencidos, expurga códigos OTP antigos do banco e consolida o relatório de transparência e políticas no cache. Neste módulo, implementamos o <strong>Celery Beat + <code>django-celery-beat</code> + Distributed Locks no Redis</strong>.</p>
+    </div>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom7-mod7-1"></span>
+    <h2>1. Módulo 7.1 — Fundamentos de Agendamento Distribuído: <code>cron</code> vs. <code>APScheduler</code> vs. <code>Celery Beat</code></h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que <code>cron</code> do Sistema Operacional e <code>APScheduler</code> In-Process Quebram em Ambientes Containerizados?</strong></h4>
+    <h4>Quando uma aplicação web roda em um único servidor VPS legado, adicionar uma linha no <code>/etc/crontab</code> parece simples. Mas em uma arquitetura moderna de containers (<code>Docker Compose</code> / <code>Kubernetes</code>) onde a API Django roda com múltiplas réplicas e múltiplos processos Gunicorn/Uvicorn, duas falhas clássicas ocorrem:</h4>
+    <ol>
+        <li><strong>O Desastre do <code>APScheduler</code> Dentro do Processo Web (<code>AppConfig.ready()</code>):</strong>
+            <ul>
+                <li>Se você iniciar um agendador em memória dentro do processo do Django e o container <code>integracao-api</code> subir com <code>--workers 4</code> no Gunicorn (e 3 réplicas de container no cluster), você terá <strong><code>4 x 3 = 12</code> agendadores independentes rodando ao mesmo tempo</strong>!</li>
+                <li>Às <code>03:00</code>, todos os 12 processos dispararão a mesma rotina de limpeza e sincronização simultaneamente, derrubando o PostgreSQL e consumindo a CPU dos processos que deveriam estar atendendo o checkout dos clientes.</li>
+            </ul>
+        </li>
+        <li><strong>A Fragilidade do <code>cron</code> do Sistema Operacional:</strong>
+            <ul>
+                <li>O daemon <code>crond</code> executa o comando na própria máquina local (sem distribuir carga entre workers), não possui política nativa de <em>retry</em> com backoff exponencial, não respeita roteamento de filas (<code>batch</code> vs. <code>critical</code>) e seus erros ficam perdidos em logs locais do container sem visibilidade no <strong>Flower</strong> ou no <strong>Django Admin</strong>.</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h4><strong>Como o Celery Beat Funciona: Separação Estrita entre "Agendar" e "Executar":</strong></h4>
+    <h4>O <strong>Celery Beat</strong> (<code>celery -A config beat</code>) resolve o agendamento distribuído aplicando o princípio de responsabilidade única:</h4>
+    <ul>
+        <li><strong>O Celery Beat NÃO executa código de negócio nem acessa APIs externas!</strong> Ele é apenas um processo ultraleve (~45MB de RAM) que mantém um loop de relógio, verifica quais tarefas venceram (<code>is_due()</code>) e <strong>publica uma mensagem JSON na fila do Broker (RabbitMQ/Redis)</strong>.</li>
+        <li>Quem retira a mensagem da fila <code>batch</code> e executa o trabalho pesado são os <strong>Celery Workers</strong> (que podem escalar de 2 para 20 containers livremente).</li>
+        <li><strong>A Regra de Ouro do Singleton (<code>replicas: 1</code>):</strong> Enquanto você pode (e deve) ter dezenas de Celery Workers rodando em paralelo, você deve ter <strong>apenas UMA instância ativa do <code>celery-beat</code></strong> no cluster (<code>deploy.replicas: 1</code>). Se dois containers <code>celery-beat</code> rodarem ao mesmo tempo sem coordenação, ambos publicarão a mesma mensagem no broker no mesmo segundo, duplicando a execução de todas as tarefas periódicas.</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Serviço <code>celery-beat</code> Isolado e Singleton no <code>docker-compose.yml</code></strong></h4>
+    <pre><code># ecommerce-lab/docker-compose.yml (Serviço dedicado celery-beat — Instância Única)
+  celery-beat:
+    build:
+      context: ./integracao-api
+      target: runtime
+    command: &gt;
+      celery -A config beat
+      --scheduler django_celery_beat.schedulers:DatabaseScheduler
+      --loglevel=INFO
+      --pidfile=/tmp/celerybeat.pid
+    environment:
+      DATABASE_URL: postgres://armazem:armazem_secret_dev@postgres:5432/ecommerce_integracao
+      REDIS_URL: redis://redis:6379/0
+      CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
+      CELERY_RESULT_BACKEND: redis://redis:6379/1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    # REGRA DE OURO: O Scheduler nunca deve escalar horizontalmente (&gt;1 réplica) sem lock de líder!
+    deploy:
+      replicas: 1</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 7.1:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Usar a flag embutida <code>celery worker -B</code> (<code>--beat</code> acoplado dentro do container do worker) em Produção:</strong> O comando <code>celery worker -B</code> embute um processo Beat dentro do container do Worker. No momento em que a equipe de DevOps escalar o serviço de workers com <code>docker compose up --scale celery-worker=4</code>, você passará a ter <strong>4 instâncias do Celery Beat publicando todas as tarefas agendadas quadruplicadas</strong>! Sempre separe <code>celery-worker</code> e <code>celery-beat</code> em serviços distintos no <code>docker-compose.yml</code>.</li>
+            <li><strong>Pitfall 2 — Gravar o arquivo <code>celerybeat-schedule</code> ou <code>celerybeat.pid</code> dentro de diretório persistido na imagem ou volume compartilhado sem limpeza:</strong> Se o container do Beat sofrer crash e reiniciar encontrando um <code>celerybeat.pid</code> antigo em volume persistente, ele pode recusar a inicialização acusando <code>ERROR: Pidfile (/app/celerybeat.pid) already exists</code>. Aponte o <code>--pidfile</code> para <code>/tmp/celerybeat.pid</code> (efêmero por container) e use o <code>DatabaseScheduler</code> no PostgreSQL.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: <code>cron</code> (SO) vs. <code>APScheduler</code> (In-Process) vs. <code>Celery Beat</code> + <code>django-celery-beat</code></strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Dimensão Arquitetural</th>
+                <th><code>cron</code> do Sistema Operacional</th>
+                <th><code>APScheduler</code> (Dentro do Processo Web)</th>
+                <th><code>Celery Beat</code> + <code>django-celery-beat</code></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Onde a Tarefa Roda?</strong></td>
+                <td>Na mesma VM onde o <code>crond</code> disparou</td>
+                <td>Dentro do worker Gunicorn/Uvicorn que atende HTTP</td>
+                <td><strong>Desacoplado:</strong> Beat publica na fila; pool de Celery Workers executa</td>
+            </tr>
+            <tr>
+                <td><strong>Escalabilidade dos Workers</strong></td>
+                <td>Zero (preso a 1 máquina)</td>
+                <td>Escalar a API multiplica disparos duplicados do job</td>
+                <td>Workers escalam horizontalmente (<code>1..N</code>); Beat permanece em <code>replicas: 1</code></td>
+            </tr>
+            <tr>
+                <td><strong>Gestão sem Redeploy</strong></td>
+                <td>Exige acesso SSH para editar <code>/etc/crontab</code></td>
+                <td>Exige alterar código ou reiniciar processos web</td>
+                <td><strong>Tempo Real via Django Admin</strong> (pausar, criar ou mudar horário em <code>&lt; 5s</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Resiliência e Observabilidade</strong></td>
+                <td>Sem retry automático, sem filas, sem painel</td>
+                <td>Perde execução se o processo web reiniciar</td>
+                <td>Herda <code>autoretry_for</code>, <code>acks_late</code>, fila <code>batch</code>, <code>expires</code> e painel <strong>Flower</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/docker-compose.yml</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Adicionar o serviço dedicado <code>celery-beat</code> ao <code>docker-compose.yml</code> separado dos containers <code>celery-worker-critical</code> e <code>celery-worker-batch</code>, configurado com <code>replicas: 1</code> e <code>--pidfile=/tmp/celerybeat.pid</code>.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom7-mod7-2"></span>
+    <h2>2. Módulo 7.2 — Crontabs, Timezones (<code>America/Sao_Paulo</code> vs. UTC) e <code>django-celery-beat</code></h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>O Problema Real: Cupons Expirando 3 Horas Antes do Fim da Promoção e Deploys Só Para Mudar um Horário:</strong></h4>
+    <h4>No varejo brasileiro, campanhas promocionais ("Oferta da Madrugada até <code>23:59</code>" ou "Manutenção Diária às <code>03:00</code>") operam sob o fuso horário comercial de Brasília/Teresina (<strong><code>America/Sao_Paulo</code> — <code>UTC-3</code></strong>). Dois problemas operacionais graves acontecem quando o agendamento é mal configurado:</h4>
+    <ol>
+        <li><strong>Desalinhamento de Timezone entre Django e Celery (<code>UTC</code> vs. <code>America/Sao_Paulo</code>):</strong>
+            <ul>
+                <li>Servidores Linux e containers Docker rodam com relógio de sistema em <code>UTC</code>. Se o desenvolvedor configurar <code>crontab(hour=0, minute=0)</code> (meia-noite) para expirar os cupons do dia, mas esquecer de alinhar <code>CELERY_TIMEZONE = "America/Sao_Paulo"</code> com <code>TIME_ZONE = "America/Sao_Paulo"</code> e <code>DJANGO_CELERY_BEAT_TZ_AWARE = True</code>, o Celery Beat disparará a task à <strong><code>00:00 UTC</code> — que corresponde às <code>21:00</code> da noite no Brasil!</strong></li>
+                <li>Resultado: Em pleno horário nobre de compras das 21h às 23h59, todos os cupons promocionais da loja aparecem como "Expirados" para os clientes!</li>
+            </ul>
+        </li>
+        <li><strong>Rigidez do <code>CELERY_BEAT_SCHEDULE</code> Estático em Horas de Crise:</strong>
+            <ul>
+                <li>Quando o cronograma existe apenas hardcoded no arquivo <code>settings.py</code>, se a API externa de avaliações (ou o ERP) entrar em manutenção emergencial e você precisar pausar o job de 10 em 10 minutos (ou mudar para rodar a cada 30 minutos), seria necessário abrir um Pull Request, rodar o CI/CD, fazer build da imagem Docker e reiniciar os containers.</li>
+                <li>Com <strong><code>django-celery-beat</code> (<code>DatabaseScheduler</code>)</strong>, o cronograma vive nas tabelas do PostgreSQL (<code>PeriodicTask</code>, <code>CrontabSchedule</code>, <code>IntervalSchedule</code>). Um engenheiro ou analista de operações pode acessar o <strong>Django Admin</strong>, desmarcar a flag <code>Enabled</code> para pausar um job ou alterar <code>*/10</code> para <code>*/30</code> e clicar em <em>Salvar</em>: o <code>DatabaseScheduler</code> detecta a alteração automaticamente em <strong>menos de 5 segundos</strong> sem nenhum redeploy!</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Configuração de Timezones, <code>CELERY_BEAT_SCHEDULE</code> e Registro Idempotente no <code>django-celery-beat</code> (<code>config/settings.py</code> e <code>integracao/schedules.py</code>)</strong></h4>
+    <pre><code># 1. ecommerce-lab/integracao-api/config/settings.py (Timezones &amp; Celery Beat)
+from celery.schedules import crontab
+
+# Fuso horário oficial da operação Armazém Paraíba
+TIME_ZONE = "America/Sao_Paulo"
+USE_TZ = True
+
+# Alinhamento estrito: armazena datas em UTC no banco, mas avalia crontabs em America/Sao_Paulo (UTC-3)
+CELERY_ENABLE_UTC = True
+CELERY_TIMEZONE = "America/Sao_Paulo"
+DJANGO_CELERY_BEAT_TZ_AWARE = True
+
+# Ativa o agendador dinâmico gerenciado pelo banco de dados (Django Admin)
+CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
+CELERY_BEAT_MAX_LOOP_INTERVAL = 5  # Tempo máximo (5s) para o Beat perceber edições feitas no Django Admin
+
+# Cronograma base (Bootstrap de código para os 2 Jobs oficiais do Projeto Prático 7)
+CELERY_BEAT_SCHEDULE = {
+    "job1-sync-reviews-and-popular-search-terms-every-10m": {
+        "task": "integracao.periodic_tasks.sync_app_reviews_and_popular_search_terms_job",
+        "schedule": crontab(minute="*/10"),
+        "options": {
+            "queue": "batch",
+            "routing_key": "batch",
+            "expires": 300,  # Se não for consumida em 5 min (300s), expira na fila!
+        },
+    },
+    "job2-daily-cleanup-coupons-otp-transparency-03am": {
+        "task": "integracao.periodic_tasks.daily_cleanup_and_transparency_snapshot_job",
+        "schedule": crontab(hour=3, minute=0),
+        "options": {
+            "queue": "batch",
+            "routing_key": "batch",
+            "expires": 3600,  # Expira após 1h caso a fila batch esteja em manutenção na madrugada
+        },
+    },
+}</code></pre>
+
+    <pre><code># 2. ecommerce-lab/integracao-api/integracao/schedules.py
+import json
+from django.db import transaction
+from django_celery_beat.models import CrontabSchedule, PeriodicTask, PeriodicTasks
+
+
+def seed_dynamic_periodic_tasks_in_db() -&gt; list[str]:
+    """
+    Registra de forma idempotente (update_or_create) os Jobs do Projeto Prático 7
+    nas tabelas do django-celery-beat para que possam ser gerenciados pelo Django Admin
+    sem necessidade de redeploy.
+    """
+    with transaction.atomic():
+        cron_every_10m, _ = CrontabSchedule.objects.get_or_create(
+            minute="*/10",
+            hour="*",
+            day_of_week="*",
+            day_of_month="*",
+            month_of_year="*",
+            timezone="America/Sao_Paulo",
+        )
+
+        cron_daily_03am, _ = CrontabSchedule.objects.get_or_create(
+            minute="0",
+            hour="3",
+            day_of_week="*",
+            day_of_month="*",
+            month_of_year="*",
+            timezone="America/Sao_Paulo",
+        )
+
+        job1, _ = PeriodicTask.objects.update_or_create(
+            name="Job 1 (A cada 10 min): Sincronizar Reviews App/Play Store e Termos Mais Buscados",
+            defaults={
+                "task": "integracao.periodic_tasks.sync_app_reviews_and_popular_search_terms_job",
+                "crontab": cron_every_10m,
+                "queue": "batch",
+                "expire_seconds": 300,
+                "enabled": True,
+                "kwargs": json.dumps({"triggered_by": "django_celery_beat"}),
+            },
+        )
+
+        job2, _ = PeriodicTask.objects.update_or_create(
+            name="Job 2 (Diário às 03:00): Expirar Cupons, Limpar OTPs e Snapshot de Transparência",
+            defaults={
+                "task": "integracao.periodic_tasks.daily_cleanup_and_transparency_snapshot_job",
+                "crontab": cron_daily_03am,
+                "queue": "batch",
+                "expire_seconds": 3600,
+                "enabled": True,
+                "kwargs": json.dumps({"batch_delete_limit": 5000}),
+            },
+        )
+
+        # CRÍTICO: Notifica a tabela sentinela PeriodicTasks para que o processo Beat
+        # recarregue o cronograma imediatamente no próximo tick de 5 segundos!
+        PeriodicTasks.update_changed()
+
+    return [job1.name, job2.name]</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 7.2:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Confundir os campos <code>expires</code> e <code>expire_seconds</code> no model <code>PeriodicTask</code> do <code>django-celery-beat</code>:</strong> Na tabela <code>PeriodicTask</code> do Django Admin, existem dois campos parecidos: <code>expires</code> (que é um <code>DateTimeField</code> fixo — ex.: <em>"pare de rodar esta task depois do dia 31/12/2026"</em>) e <code>expire_seconds</code> (que é um <code>PositiveIntegerField</code> relativo — ex.: <em>"cada mensagem publicada expira se ficar mais de 300 segundos na fila"</em>). Para políticas de TTL de fila em jobs recorrentes, preencha sempre <strong><code>expire_seconds=300</code></strong>!</li>
+            <li><strong>Pitfall 2 — Alterar <code>PeriodicTask</code> via script/migration com <code>QuerySet.update()</code> sem chamar <code>PeriodicTasks.update_changed()</code>:</strong> O <code>DatabaseScheduler</code> só recarrega as tasks do banco quando o timestamp na tabela auxiliar <code>PeriodicTasks</code> muda. Como <code>QuerySet.update()</code> não dispara signals <code>post_save</code> do Django, o Celery Beat continuará rodando o horário antigo em memória até você chamar <code>PeriodicTasks.update_changed()</code>.</li>
+            <li><strong>Pitfall 3 — Esquecer o campo <code>timezone="America/Sao_Paulo"</code> ao criar um <code>CrontabSchedule</code> no banco:</strong> No <code>django-celery-beat</code>, cada registro de <code>CrontabSchedule</code> possui sua própria coluna <code>timezone</code> (cujo padrão é <code>UTC</code> se não informada). Sempre explicite <code>timezone="America/Sao_Paulo"</code> no registro do crontab.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Tipos de Schedules no Celery Beat (<code>IntervalSchedule</code> vs. <code>CrontabSchedule</code> vs. <code>PeriodicTask one_off</code>)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Tipo de Agendamento</th>
+                <th>Exemplo de Sintaxe</th>
+                <th>Como Calcula a Próxima Execução</th>
+                <th>Caso de Uso Real no E-commerce LAB</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>CrontabSchedule</code> (<code>crontab</code>)</strong></td>
+                <td><code>crontab(minute="*/10")</code> ou <code>crontab(hour=3, minute=0)</code></td>
+                <td>Ancorado no <strong>relógio de parede</strong> (<code>00:00, 00:10, 00:20</code> ou <code>03:00 BRT</code> exatos)</td>
+                <td><strong>Job 1</strong> (a cada 10 min cravados) e <strong>Job 2</strong> (manutenção diária às <code>03:00 America/Sao_Paulo</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>IntervalSchedule</code> (<code>schedule</code>)</strong></td>
+                <td><code>schedule(timedelta(seconds=30))</code></td>
+                <td>Relativo ao último disparo (<code>t_ultimo + delta_t</code>), pode sofrer <em>drift</em> ao longo do dia</td>
+                <td>Polling de curtíssimo prazo (ex.: checagem de fila interna a cada 30 segundos)</td>
+            </tr>
+            <tr>
+                <td><strong><code>PeriodicTask</code> (<code>one_off=True</code>)</strong></td>
+                <td>Criado no Django Admin com <code>one_off=True</code> + <code>clocked</code></td>
+                <td>Executa <strong>uma única vez</strong> na data/hora programada e desativa automaticamente (<code>enabled=False</code>)</td>
+                <td>Virada de preço ou ativação de banner agendado para a abertura exata da Black Friday</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/integracao-api/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/config/settings.py</code> e <code>integracao/schedules.py</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Configurar <code>django_celery_beat</code> em <code>INSTALLED_APPS</code>, alinhar <code>TIME_ZONE</code> e <code>CELERY_TIMEZONE</code> para <code>"America/Sao_Paulo"</code> e definir <code>CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"</code>.</li>
+                <li>Implementar <code>seed_dynamic_periodic_tasks_in_db()</code> cadastrando os Jobs 1 e 2 no PostgreSQL para gestão dinâmica via Django Admin sem redeploy.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom7-mod7-3"></span>
+    <h2>3. Módulo 7.3 — Locks Distribuídos no Redis (<code>cache.lock</code>), <code>expires</code> e Limpeza em Lotes</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>O Problema Real 1: <em>Overlapping Tasks</em> (Quando uma Tarefa de 5 Minutos Demora 8 Minutos):</strong></h4>
+    <h4>Imagine uma tarefa agendada para rodar a cada <strong>5 minutos</strong> (<code>10:00</code>, <code>10:05</code>, <code>10:10</code>):</h4>
+    <ul>
+        <li>Às <code>10:00</code>, o Celery Beat publica a mensagem #1. O Worker A pega a mensagem #1 e começa a sincronizar dados com uma API externa que hoje está lenta, demorando <strong>8 minutos</strong> para responder.</li>
+        <li>Às <code>10:05</code>, o Worker A <strong>ainda está na metade da execução #1</strong>. Porém, o Celery Beat não sabe (e não foi projetado para saber) se a execução anterior já terminou: o relógio bateu <code>10:05</code> e o Beat publica pontualmente a mensagem #2 na fila!</li>
+        <li>O Worker B pega a mensagem #2 e começa a rodar a mesma rotina <strong>em cima das mesmas linhas do banco e das mesmas chaves do cache que o Worker A ainda está alterando</strong> (<em>Overlapping Execution</em>). Resultado: <em>Deadlocks</em> no PostgreSQL, corrupção de estado e efeito bola de neve que derruba todos os workers da fila <code>batch</code>.</li>
+    </ul>
+
+    <h4><strong>Como o Distributed Lock no Redis (<code>cache.lock</code>) Impede a Sobreposição com Segurança Atômica:</strong></h4>
+    <h4>Para garantir que nunca existam duas execuções simultâneas do mesmo job periódico em todo o cluster, usamos o <strong>Distributed Lock nativo do Redis (<code>cache.lock(lock_key, timeout=...)</code>)</strong> em modo <strong>não-bloqueante (<code>blocking=False</code>)</strong>:</h4>
+    <ol>
+        <li><strong>Aquisição Atômica com Token Único (<code>SET lock_key &lt;uuid_v4&gt; NX PX &lt;timeout_ms&gt;</code>):</strong> Quando o Worker A inicia o job, ele tenta criar a chave no Redis com a flag <code>NX</code> (<em>Only if Not Exists</em>), gravando como valor um <strong>UUID aleatório exclusivo daquela execução</strong> e definindo um TTL de segurança (<code>timeout</code>, ex.: <code>540s</code> para um job de 10 minutos) caso o container do Worker A sofra queda de energia ou <code>SIGKILL</code>.</li>
+        <li><strong>Rejeição Imediata de Sobreposição (<code>blocking=False</code>):</strong> Se às <code>10:05</code> o Worker B tentar adquirir o mesmo lock enquanto o Worker A ainda está rodando, <code>lock.acquire(blocking=False)</code> retorna <strong><code>False</code> em menos de 1 milissegundo</strong>! O Worker B registra um log claro (<code>SKIPPED_LOCKED</code>) e encerra limpa e instantaneamente sem esperar em fila.</li>
+        <li><strong>Liberação Segura via Script Lua (<code>lock.release()</code>):</strong> Quando o Worker A termina no bloco <code>finally</code>, o <code>redis-py</code> executa um script Lua atômico no Redis que <strong>verifica se o UUID gravado na chave ainda pertence ao Worker A antes de dar <code>DEL</code></strong>. Isso evita a falha catastrófica de locks caseiros (<code>cache.set</code> + <code>cache.delete</code>), onde um worker atrasado cujo lock expirou apaga por engano o lock que já pertence ao próximo worker!</li>
+    </ol>
+
+    <h4><strong>O Problema Real 2: Tempestade de Backlog (<em>Queue Flood</em>) Após Manutenção e a Política <code>expires</code>:</strong></h4>
+    <h4>O que acontece se os containers de <code>celery-worker-batch</code> ficarem parados por <strong>2 horas</strong> durante uma manutenção no banco de dados, mas o container <code>celery-beat</code> continuar rodando?</h4>
+    <ul>
+        <li>Um job agendado a cada 10 minutos será publicado <strong>12 vezes</strong> na fila durante essas 2 horas.</li>
+        <li>Se as mensagens não tiverem data de validade, no segundo em que os workers voltarem ao ar eles executarão <strong>12 sincronizações idênticas seguidas</strong> à toa!</li>
+        <li>Ao configurar <strong><code>expires=300</code> (5 minutos)</strong> na task de 10 minutos, o Celery carimba um header de expiração na mensagem. Quando os workers voltarem após 2 horas, eles descartarão instantaneamente as 11 mensagens velhas em <code>&lt; 1ms</code> e executarão apenas a janela atual!</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Context Manager <code>distributed_periodic_job_guard</code> com Redis Lock Atômico, Heartbeat e <code>expires</code> (<code>integracao/periodic_tasks.py</code>)</strong></h4>
+    <pre><code># ecommerce-lab/integracao-api/integracao/periodic_tasks.py
+from contextlib import contextmanager
+from datetime import timedelta
+import logging
+import time
+from typing import Iterator
+
+from celery import shared_task
+from django.core.cache import cache
+from django.utils import timezone
+from redis.exceptions import LockError
+
+from .models import Coupon, OtpTransaction, Product, ProductReview
+
+logger = logging.getLogger("integracao.periodic_tasks")
+
+
+@contextmanager
+def distributed_periodic_job_guard(
+    job_name: str,
+    lock_timeout_sec: int,
+    heartbeat_ttl_sec: int = 3600,
+) -&gt; Iterator[bool]:
+    """
+    Context Manager de Produção para Jobs do Celery Beat:
+    1. Adquire Distributed Lock não-bloqueante no Redis (`cache.lock(..., timeout=...).acquire(blocking=False)`).
+    2. Se já houver outra instância do job rodando no cluster, cede `False` imediatamente (Zero Overlap).
+    3. Registra Heartbeat de observabilidade (`RUNNING` -&gt; `SUCCEEDED` / `FAILED`) no Redis para Healthchecks.
+    4. Libera o lock de forma atômica (Script Lua por UUID token) no bloco `finally`, tratando `LockError`.
+    """
+    lock_key = f"lock:periodic:v1:{job_name}"
+    heartbeat_key = f"heartbeat:periodic:v1:{job_name}"
+
+    redis_lock = cache.lock(lock_key, timeout=lock_timeout_sec)
+    acquired = redis_lock.acquire(blocking=False)
+    start_ts = time.perf_counter()
+
+    if not acquired:
+        logger.warning("periodic_job_skipped_overlap job=%s lock_key=%s", job_name, lock_key)
+        yield False
+        return
+
+    try:
+        cache.set(
+            heartbeat_key,
+            {
+                "job": job_name,
+                "status": "RUNNING",
+                "started_at": timezone.now().isoformat(),
+            },
+            timeout=heartbeat_ttl_sec,
+        )
+        yield True
+    except Exception as exc:
+        elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
+        cache.set(
+            heartbeat_key,
+            {
+                "job": job_name,
+                "status": "FAILED",
+                "error": str(exc),
+                "elapsed_ms": round(elapsed_ms, 2),
+                "finished_at": timezone.now().isoformat(),
+            },
+            timeout=heartbeat_ttl_sec,
+        )
+        raise
+    else:
+        elapsed_ms = (time.perf_counter() - start_ts) * 1000.0
+        cache.set(
+            heartbeat_key,
+            {
+                "job": job_name,
+                "status": "SUCCEEDED",
+                "elapsed_ms": round(elapsed_ms, 2),
+                "finished_at": timezone.now().isoformat(),
+            },
+            timeout=heartbeat_ttl_sec,
+        )
+    finally:
+        try:
+            redis_lock.release()
+        except LockError:
+            # Caso a execução tenha ultrapassado `lock_timeout_sec`, o Redis já expirou a chave
+            logger.warning(
+                "periodic_job_lock_expired_before_release job=%s timeout_sec=%d",
+                job_name,
+                lock_timeout_sec,
+            )</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 7.3:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Implementar Lock caseiro com <code>cache.add(key, 1, timeout=300)</code> e <code>cache.delete(key)</code> no <code>finally</code>:</strong> Imagine que o Worker A adquire o lock com TTL de 300s, mas sofre um engasgo de rede e demora 310s. No segundo 301, o lock expira e o Worker B adquire legitimamente a chave <code>key</code>. No segundo 310, o Worker A finalmente termina e executa <code>cache.delete(key)</code> no seu bloco <code>finally</code> — <strong>apagando o lock que agora pertencia ao Worker B</strong> e permitindo que um Worker C entre junto com o Worker B! O <code>cache.lock()</code> oficial evita isso validando o token UUID via script Lua atômico antes de remover a chave.</li>
+            <li><strong>Pitfall 2 — Configurar o TTL do Cache (<code>cache.set(..., timeout=X)</code>) igual ou menor ao intervalo do Job:</strong> Se um job roda a cada <strong>10 minutos (<code>600s</code>)</strong> para atualizar a chave <code>seo:popular-search-terms:v1</code> e define <code>timeout=600</code>, bastam 500ms de fila no minuto 10 para a chave expirar antes do novo valor ser gravado, causando <em>Cache Stampede</em> na Home! Regra: O TTL do cache alimentado por job periódico deve ser pelo menos <strong>2x o intervalo do job</strong> (ex.: job de 10 min grava cache com TTL de 20 min / <code>1200s</code>).</li>
+            <li><strong>Pitfall 3 — Executar <code>DELETE FROM tabela WHERE created_at &lt; ...</code> sem limite de lote (<code>LIMIT</code>) no job da madrugada:</strong> Apagar 5 milhões de linhas antigas em um único <code>.delete()</code> do ORM trava o banco por minutos e incha o log transacional (WAL). Sempre selecione os IDs a remover em lotes controlados (ex.: <code>values_list('id', flat=True)[:5000]</code>) e delete por lote (<em>Chunked Delete</em>).</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Mecanismos de Controle de Concorrência para Tarefas Agendadas</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Mecanismo</th>
+                <th>Protege contra Sobreposição (<em>Overlap</em>)?</th>
+                <th>Segurança em Crash do Worker (<code>SIGKILL</code>)</th>
+                <th>Segurança se o Job Demorar Mais que o TTL</th>
+                <th>Veredito para Produção</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Sem Lock (Apenas Crontab)</strong></td>
+                <td><strong>Não</strong> (2 workers rodam o job juntos se atrasar)</td>
+                <td>N/A</td>
+                <td>Causa <em>Race Conditions</em> e <em>Deadlocks</em> no banco</td>
+                <td><strong>Inaceitável</strong> em jobs de escrita/sincronização</td>
+            </tr>
+            <tr>
+                <td><strong><code>cache.add(k, 1)</code> + <code>cache.delete(k)</code> manual</strong></td>
+                <td>Parcial</td>
+                <td>Sim (expira pelo TTL)</td>
+                <td><strong>Quebrado:</strong> Worker A atrasado deleta o lock do Worker B!</td>
+                <td><strong>Proibido</strong> (Anti-padrão clássico)</td>
+            </tr>
+            <tr>
+                <td><strong><code>pg_try_advisory_lock</code> (PostgreSQL)</strong></td>
+                <td>Sim</td>
+                <td>Sim (libera quando a sessão TCP do Postgres cai)</td>
+                <td>Segura uma conexão ativa do PostgreSQL durante todo o job</td>
+                <td>Bom para jobs curtos 100% SQL, ruim para jobs que fazem HTTP externo</td>
+            </tr>
+            <tr>
+                <td><strong><code>cache.lock()</code> (<code>redis-py</code> Lua Token + <code>expires</code>)</strong></td>
+                <td><strong>Sim (<code>blocking=False</code>)</strong></td>
+                <td><strong>Sim</strong> (TTL automático <code>PX</code> no Redis)</td>
+                <td><strong>100% Seguro</strong> (Lua só remove a chave se o UUID token bater)</td>
+                <td><strong>Padrão Oficial de Produção</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/integracao-api/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/integracao/periodic_tasks.py</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar o context manager <code>distributed_periodic_job_guard</code> encapsulando <code>cache.lock</code> com <code>blocking=False</code>, telemetria de Heartbeat e captura segura de <code>LockError</code>.</li>
+                <li>Aplicar o guardião e a política <code>expires</code> nas rotinas periódicas da fila <code>batch</code>.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="ecom7-lab"></span>
+        <h2>4. Projeto Prático 7: Motor de Rotinas Agendadas do E-commerce (Celery Beat + Redis Lock)</h2>
+
+        <h3>4.1 Objetivo e Contexto de Engenharia</h3>
+        <h4>Adicionar e validar o motor completo de agendamento distribuído (<code>django-celery-beat</code> + Redis Distributed Lock + Heartbeats) no ecossistema Django + Celery de <code>ecommerce-lab/integracao-api/</code>.</h4>
+
+        <h3>4.2 Os 3 Requisitos Obrigatórios de Aceite (Definition of Done)</h3>
+        <ol>
+            <li><strong>Requisito 1 — Serviço Dedicado <code>celery-beat</code> no <code>docker-compose.yml</code>:</strong> Configurar o <code>celery-beat</code> como um container independente de instância única (<code>replicas: 1</code>) utilizando <code>django_celery_beat.schedulers:DatabaseScheduler</code> e fuso horário <code>America/Sao_Paulo</code>.</li>
+            <li><strong>Requisito 2 — Job 1 (A cada 10 minutos com Lock no Redis e <code>expires=300</code>):</strong> Sincronizar as avaliações da App Store / Play Store e o ranking de termos mais buscados (<code>popular-search-terms</code>), protegendo a execução contra sobreposição via <code>cache.lock</code> no Redis (<code>blocking=False</code>) e definindo expiração de fila <code>expires=300</code> (5 minutos).</li>
+            <li><strong>Requisito 3 — Job 2 (Diário às 03:00 <code>America/Sao_Paulo</code> com Limpeza em Lote e Snapshot):</strong> Expirar cupons promocionais vencidos, marcar OTPs pendentes antigos como expirados, expurgar registros históricos de OTP/sessões órfãs em lotes controlados (<em>Chunked Delete</em>) e gerar no Redis o snapshot consolidado do relatório de transparência e políticas da loja (<code>compliance:transparency-snapshot:v1</code>).</li>
+        </ol>
+
+        <h3>4.3 Implementação Completa dos Modelos Auxiliares (<code>Coupon</code>), Jobs 1 e 2 (<code>periodic_tasks.py</code>) e Suíte de Testes (<code>test_projeto_pratico_07.py</code>)</h3>
+        <pre><code># 1. Adição do Model Coupon em ecommerce-lab/integracao-api/integracao/models.py
+class Coupon(models.Model):
+    code = models.CharField(max_length=40, unique=True, db_index=True)
+    discount_percent = models.PositiveSmallIntegerField()
+    valid_until = models.DateTimeField(db_index=True)
+    status = models.CharField(max_length=20, default="ACTIVE")  # 'ACTIVE' | 'EXPIRED'
+
+    class Meta:
+        db_table = "integracao_coupon"</code></pre>
+
+        <pre><code># 2. Implementação Completa dos Jobs 1 e 2 em ecommerce-lab/integracao-api/integracao/periodic_tasks.py
+from datetime import timedelta
+from celery import shared_task
+from django.core.cache import cache
+from django.utils import timezone
+from .models import Coupon, OtpTransaction, Product, ProductReview
+
+
+def fetch_store_ratings_and_popular_terms_from_providers() -&gt; dict:
+    """
+    Coleta os termos mais buscados (popular-search-terms) e o resumo de avaliações
+    do app Armazém Paraíba na Google Play Store e Apple App Store.
+    """
+    return {
+        "popular_search_terms": [
+            {"term": "geladeira frost free", "rank": 1, "searches": 1840},
+            {"term": "smart tv 50 4k", "rank": 2, "searches": 1420},
+            {"term": "ar condicionado split inverter", "rank": 3, "searches": 1190},
+            {"term": "air fryer 4l", "rank": 4, "searches": 980},
+            {"term": "fogao 5 bocas mesa de vidro", "rank": 5, "searches": 875},
+        ],
+        "app_store_reviews": {
+            "google_play": {"rating": 4.8, "total_reviews": 48520},
+            "apple_app_store": {"rating": 4.7, "total_reviews": 19340},
+            "synced_at": timezone.now().isoformat(),
+        },
+    }
+
+
+@shared_task(
+    bind=True,
+    name="integracao.periodic_tasks.sync_app_reviews_and_popular_search_terms_job",
+    queue="batch",
+    acks_late=True,
+    expires=300,  # Requisito 2: Expira em 300s (5 min) caso a fila batch esteja represada
+)
+def sync_app_reviews_and_popular_search_terms_job(self, triggered_by: str = "beat") -&gt; dict:
+    """
+    PROJETO PRÁTICO 7 — JOB 1 (Crontab: */10 * * * *):
+    - Protegido por Distributed Lock no Redis (`lock_timeout_sec=540`, ou seja, 9 minutos).
+    - Popula `seo:popular-search-terms:v1` e `store:app-ratings-summary:v1` com TTL de 20 min (1200s = 2x o ciclo).
+    """
+    with distributed_periodic_job_guard(
+        job_name="sync_reviews_and_popular_terms",
+        lock_timeout_sec=540,
+    ) as acquired:
+        if not acquired:
+            return {"status": "SKIPPED_LOCKED", "job": "job1_10m"}
+
+        data = fetch_store_ratings_and_popular_terms_from_providers()
+        terms = data["popular_search_terms"]
+        app_reviews = data["app_store_reviews"]
+
+        cache.set_many(
+            {
+                "seo:popular-search-terms:v1": terms,
+                "store:app-ratings-summary:v1": app_reviews,
+            },
+            timeout=1200,  # 20 minutos (2x o intervalo de 10 min para eliminar Cache Gaps)
+        )
+
+        logger.info("job1_10m_completed triggered_by=%s terms=%d", triggered_by, len(terms))
+        return {
+            "status": "COMPLETED",
+            "terms_count": len(terms),
+            "google_play_rating": app_reviews["google_play"]["rating"],
+        }
+
+
+@shared_task(
+    bind=True,
+    name="integracao.periodic_tasks.daily_cleanup_and_transparency_snapshot_job",
+    queue="batch",
+    acks_late=True,
+    expires=3600,  # Expira em 1h se não executada na janela da madrugada
+)
+def daily_cleanup_and_transparency_snapshot_job(self, batch_delete_limit: int = 5000) -&gt; dict:
+    """
+    PROJETO PRÁTICO 7 — JOB 2 (Crontab: 0 3 * * * America/Sao_Paulo):
+    1. Expira cupons ativos cuja data `valid_until` já passou (`status='EXPIRED'`).
+    2. Expira transações OTP esquecidas em `PENDING` há mais de 15 minutos.
+    3. Expurga do PostgreSQL registros históricos de OTP/sessões com mais de 7 dias usando Chunked Delete.
+    4. Gera no Redis o snapshot consolidado do relatório de transparência e políticas (`TTL = 26h`).
+    """
+    with distributed_periodic_job_guard(
+        job_name="daily_cleanup_03am",
+        lock_timeout_sec=1800,
+        heartbeat_ttl_sec=90000,
+    ) as acquired:
+        if not acquired:
+            return {"status": "SKIPPED_LOCKED", "job": "job2_daily_03am"}
+
+        now = timezone.now()
+        otp_stale_cutoff = now - timedelta(minutes=15)
+        otp_purge_cutoff = now - timedelta(days=7)
+
+        # 1. Expirar cupons promocionais vencidos
+        expired_coupons_count = Coupon.objects.filter(
+            status="ACTIVE",
+            valid_until__lt=now,
+        ).update(status="EXPIRED")
+
+        # 2. Expirar códigos OTP pendentes órfãos (&gt; 15 min)
+        expired_otps_count = OtpTransaction.objects.filter(
+            status="PENDING",
+            created_at__lt=otp_stale_cutoff,
+        ).update(status="EXPIRED")
+
+        # 3. Expurgar histórico antigo de OTPs (&gt; 7 dias) em lote controlado (Chunked Delete)
+        ids_to_purge = list(
+            OtpTransaction.objects.filter(created_at__lt=otp_purge_cutoff)
+            .order_by("created_at")
+            .values_list("id", flat=True)[:batch_delete_limit]
+        )
+        purged_otps_count = 0
+        if ids_to_purge:
+            purged_otps_count, _ = OtpTransaction.objects.filter(id__in=ids_to_purge).delete()
+
+        # 4. Consolidar snapshot do relatório de transparência e políticas no Redis
+        transparency_report = {
+            "generated_at": now.isoformat(),
+            "timezone": "America/Sao_Paulo",
+            "active_products_count": Product.objects.filter(is_active=True).count(),
+            "approved_reviews_count": ProductReview.objects.filter(is_approved=True).count(),
+            "active_coupons_count": Coupon.objects.filter(status="ACTIVE").count(),
+            "policies_version": "2026.11-LGPD",
+        }
+        cache.set(
+            "compliance:transparency-snapshot:v1",
+            transparency_report,
+            timeout=93600,  # 26 horas (cobre as 24h do dia + 2h de margem de segurança)
+        )
+
+        logger.info(
+            "job2_03am_completed expired_coupons=%d expired_otps=%d purged_otps=%d",
+            expired_coupons_count,
+            expired_otps_count,
+            purged_otps_count,
+        )
+        return {
+            "status": "COMPLETED",
+            "expired_coupons": expired_coupons_count,
+            "expired_otps": expired_otps_count,
+            "purged_otps": purged_otps_count,
+            "snapshot_cached": True,
+        }</code></pre>
+
+        <pre><code># 3. Suíte Completa de Testes em ecommerce-lab/integracao-api/tests/test_projeto_pratico_07.py
+from datetime import timedelta
+from django.core.cache import cache
+from django.utils import timezone
+import pytest
+
+from integracao.models import Coupon, OtpTransaction
+from integracao.periodic_tasks import (
+    daily_cleanup_and_transparency_snapshot_job,
+    distributed_periodic_job_guard,
+    sync_app_reviews_and_popular_search_terms_job,
+)
+from integracao.schedules import seed_dynamic_periodic_tasks_in_db
+
+
+@pytest.fixture(autouse=True)
+def flush_redis():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.mark.django_db
+def test_job1_10m_prevents_overlap_with_redis_lock_and_caches_popular_search_terms():
+    """
+    Valida o Requisito 2 do Projeto Prático 7:
+    - Se uma execução anterior do Job 1 ainda detém o lock no Redis, a nova execução
+      retorna imediatamente `SKIPPED_LOCKED` sem sobrepor processamento.
+    - Quando o lock é liberado, o Job 1 sincroniza `popular-search-terms` e avaliações das lojas de apps,
+      além de gravar o heartbeat de saúde no Redis.
+    """
+    with distributed_periodic_job_guard(
+        job_name="sync_reviews_and_popular_terms",
+        lock_timeout_sec=120,
+    ) as first_acquired:
+        assert first_acquired is True
+
+        # Disparo concorrente enquanto o Worker 1 ainda está rodando:
+        second_attempt = sync_app_reviews_and_popular_search_terms_job()
+        assert second_attempt["status"] == "SKIPPED_LOCKED"
+
+    # Após a saída do bloco `with` (lock liberado via script Lua no Redis), o job roda com sucesso:
+    result = sync_app_reviews_and_popular_search_terms_job()
+    assert result["status"] == "COMPLETED"
+    assert result["terms_count"] == 5
+
+    popular_terms = cache.get("seo:popular-search-terms:v1")
+    app_ratings = cache.get("store:app-ratings-summary:v1")
+    heartbeat = cache.get("heartbeat:periodic:v1:sync_reviews_and_popular_terms")
+
+    assert popular_terms is not None and popular_terms[0]["term"] == "geladeira frost free"
+    assert app_ratings["google_play"]["rating"] == 4.8
+    assert heartbeat["status"] == "SUCCEEDED"
+
+
+@pytest.mark.django_db
+def test_job2_daily_03am_expires_coupons_cleans_otps_and_builds_transparency_snapshot():
+    """
+    Valida o Requisito 3 do Projeto Prático 7:
+    - Expira cupons com `valid_until &lt; now` e preserva cupons futuros.
+    - Expira OTPs pendentes há mais de 15 min e expurga do banco OTPs com mais de 7 dias.
+    - Gera o snapshot consolidado de transparência/políticas no cache Redis.
+    """
+    now = timezone.now()
+
+    expired_coupon = Coupon.objects.create(
+        code="BLACKFRIDAY10",
+        discount_percent=10,
+        valid_until=now - timedelta(hours=2),
+        status="ACTIVE",
+    )
+    active_coupon = Coupon.objects.create(
+        code="NATAL15",
+        discount_percent=15,
+        valid_until=now + timedelta(days=5),
+        status="ACTIVE",
+    )
+
+    stale_otp = OtpTransaction.objects.create(identifier="11122233344", channel="sms", status="PENDING")
+    OtpTransaction.objects.filter(id=stale_otp.id).update(created_at=now - timedelta(minutes=25))
+
+    old_otp_to_purge = OtpTransaction.objects.create(
+        identifier="99988877766", channel="whatsapp", status="VALIDATED"
+    )
+    OtpTransaction.objects.filter(id=old_otp_to_purge.id).update(created_at=now - timedelta(days=10))
+
+    result = daily_cleanup_and_transparency_snapshot_job(batch_delete_limit=500)
+
+    assert result["status"] == "COMPLETED"
+    assert result["expired_coupons"] == 1
+    assert result["expired_otps"] == 1
+    assert result["purged_otps"] == 1
+
+    expired_coupon.refresh_from_db()
+    active_coupon.refresh_from_db()
+    stale_otp.refresh_from_db()
+
+    assert expired_coupon.status == "EXPIRED"
+    assert active_coupon.status == "ACTIVE"
+    assert stale_otp.status == "EXPIRED"
+    assert not OtpTransaction.objects.filter(id=old_otp_to_purge.id).exists()
+
+    snapshot = cache.get("compliance:transparency-snapshot:v1")
+    assert snapshot is not None
+    assert snapshot["active_coupons_count"] == 1
+    assert snapshot["timezone"] == "America/Sao_Paulo"
+
+
+@pytest.mark.django_db
+def test_seed_dynamic_periodic_tasks_registers_jobs_in_django_celery_beat():
+    task_names = seed_dynamic_periodic_tasks_in_db()
+    assert len(task_names) == 2</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>Checklist de Code Review do Projeto Prático 7 (Fechamento da Fase 4):</strong></p>
+            <ol>
+                <li><strong>Auditoria de Singleton no Docker Compose:</strong> Verifique com <code>docker compose ps</code> que existe exatamente 1 container <code>celery-beat</code> rodando com <code>--scheduler django_celery_beat.schedulers:DatabaseScheduler</code>.</li>
+                <li><strong>Teste de Lock Contra Disparo Duplo:</strong> Execute <code>pytest tests/test_projeto_pratico_07.py -v</code> e confirme que a tentativa concorrente dentro do bloco do <code>distributed_periodic_job_guard</code> retorna <code>SKIPPED_LOCKED</code> em menos de 2ms.</li>
+                <li><strong>Inspeção no Django Admin:</strong> Acesse <code>/admin/django_celery_beat/periodictask/</code> e confirme que os Jobs 1 e 2 aparecem com <code>expire_seconds</code> configurados (<code>300</code> e <code>3600</code>) e crontabs associados ao timezone <code>America/Sao_Paulo</code>.</li>
+            </ol>
+        </div>
+    </div>
+</section>

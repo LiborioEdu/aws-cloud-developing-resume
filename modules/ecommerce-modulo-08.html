@@ -1,0 +1,1198 @@
+<span class="anchor" id="ecommerce-modulo-8"></span>
+<section data-module-id="ecommerce-modulo-8">
+    <h1>8. Streaming — Eventos Entre Serviços &amp; Dados em Tempo Real (Trilha 8)</h1>
+
+    <div class="callout-dica">
+        <p><strong>Nota Técnica — Os Dois Significados de "Streaming" em Engenharia Python/Django:</strong> Na arquitetura de back-end moderno, o termo <em>streaming</em> refere-se a dois padrões complementares que cobrimos integralmente nesta trilha final:
+        <br>1. <strong>Event Streaming entre Microsserviços (Apache Kafka / Redis Streams — Módulo 8.1):</strong> Logs de eventos imutáveis e particionados (<code>estoque.atualizado</code>, <code>preco.atualizado</code>) consumidos em micro-lotes com invalidação seletiva de cache;
+        <br>2. <strong>HTTP &amp; WebSocket Streaming para o Navegador e Grandes Volumes (<code>StreamingHttpResponse</code>, Server-Sent Events e Django Channels — Módulos 8.2 e 8.3):</strong> Exportação de 100.000 produtos com consumo de memória RAM constante <code>O(1)</code> e notificações ao vivo de confirmação de pagamento PIX e alertas de estoque conectadas ao Storefront React.</p>
+    </div>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom8-mod8-1"></span>
+    <h2>1. Módulo 8.1 — Event Streaming com Apache Kafka e Redis Streams</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Por que uma Fila Tradicional (RabbitMQ/Celery) Não Substitui um Log de Eventos (Kafka / Redis Streams)?</strong></h4>
+    <h4>Nos Módulos 6 e 7, utilizamos o Celery com RabbitMQ para processar comandos direcionados a um único trabalhador (ex.: <em>"Envie este código OTP para o telefone X"</em>). Assim que o worker executa a tarefa e envia o <code>ACK</code>, <strong>a mensagem é destruída da fila</strong>.</h4>
+
+    <h4>Mas pense no que acontece quando o ERP ou o WMS do Armazém Paraíba emite um fato de domínio como <strong><code>estoque.atualizado</code></strong> ou <strong><code>preco.atualizado</code></strong> para o SKU <code>sku101_110v</code>:</h4>
+    <ul>
+        <li><strong>Quatro sistemas independentes</strong> precisam reagir a esse mesmo evento:
+            <ol>
+                <li>O serviço <strong><code>integracao-api</code> (Django)</strong> precisa atualizar sua tabela local no PostgreSQL e invalidar a chave daquele SKU no cache Redis;</li>
+                <li>O <strong>Motor de Busca da Loja</strong> precisa reindexar o preço e a faceta de disponibilidade;</li>
+                <li>O <strong>Data Lake / BI (Analytics)</strong> precisa gravar o histórico da mudança de preço;</li>
+                <li>O <strong>Servidor de Tempo Real (WebSockets)</strong> precisa avisar os clientes que estão com a PDP aberta.</li>
+            </ol>
+        </li>
+        <li>Além disso, durante uma sincronização de Black Friday, o ERP pode disparar <strong>1.000 eventos de atualização de estoque por segundo</strong>. Se um worker Celery fizesse 1 <code>UPDATE</code> individual no PostgreSQL para cada evento (1.000 transações/s), o banco de dados sofreria contenção severa de I/O.</li>
+    </ul>
+
+    <h4><strong>A Arquitetura de Event Streaming: Partições, Consumer Groups e Micro-Batching:</strong></h4>
+    <h4>Em um <strong>Log de Eventos Distribuído (Apache Kafka ou Redis Streams)</strong>:</h4>
+    <ol>
+        <li><strong>Eventos Imutáveis Append-Only &amp; Múltiplos Consumer Groups:</strong> Os eventos não somem ao serem lidos. Cada sistema consumidor possui seu próprio <strong>Consumer Group (<code>cg-integracao-api</code>, <code>cg-search-indexer</code>, <code>cg-analytics</code>)</strong> e avança seu próprio ponteiro de leitura (<strong>Offset</strong>) na sua própria velocidade.</li>
+        <li><strong>Garantia Estrita de Ordem por Chave de Partição (<code>key = sku_id</code> ou <code>order_id</code>):</strong> No Kafka, um tópico é dividido em múltiplas <strong>Partitions</strong>. Ao publicar todo evento de estoque/preço usando <code>key = sku_id</code>, a função de hash (<code>hash(sku_id) % N_partitions</code>) garante que todas as atualizações do mesmo SKU caiam sempre na <strong>mesma partição</strong>, sendo entregues em ordem cronológica estrita (<code>estoque=10</code> &rarr; <code>estoque=0</code>) a um único consumidor do grupo!</li>
+        <li><strong>Micro-Batching com Coalescing (Deduplicação no Lote) e Invalidação Seletiva no Redis:</strong> Em vez de gravar no banco evento por evento, o consumer Python lê um <strong>micro-lote</strong> (ex.: até 200 eventos a cada <code>500ms</code>), agrupa pelo estado mais recente de cada <code>sku_id</code>, executa <strong>um único <code>Sku.objects.bulk_update(...)</code></strong> no PostgreSQL, remove do Redis <strong>apenas</strong> as chaves dos SKUs alterados (<code>cache.delete_many</code>) e só então faz o <strong>commit manual do offset (<code>XACK</code> / <code>consumer.commit()</code>)</strong>!</li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Consumer em Micro-Lotes com Coalescing, Dead-Letter Topic (DLT), <code>bulk_update</code> e Invalidação Seletiva no Redis (<code>integracao/streaming_consumer.py</code>)</strong></h4>
+    <pre><code># ecommerce-lab/integracao-api/integracao/streaming_consumer.py
+from decimal import Decimal, InvalidOperation
+import json
+import logging
+from typing import Any
+
+from asgiref.sync import async_to_sync
+from channels.layers import get_channel_layer
+from django.core.cache import cache
+from django.db import transaction
+
+from .models import Sku
+
+logger = logging.getLogger("integracao.streaming")
+
+
+def parse_and_validate_catalog_event(raw_payload: str | bytes | dict) -&gt; dict[str, Any]:
+    """
+    Valida o schema de um evento `estoque.atualizado` ou `preco.atualizado`.
+    Lança ValueError em caso de payload corrompido para desvio seguro ao Dead-Letter Topic/Stream.
+    """
+    data = json.loads(raw_payload) if isinstance(raw_payload, (str, bytes)) else raw_payload
+    if not isinstance(data, dict):
+        raise ValueError("O evento de streaming deve ser um objeto JSON.")
+
+    event_type = data.get("event_type")
+    sku_id = str(data.get("sku_id") or "").strip()
+    if event_type not in ("estoque.atualizado", "preco.atualizado") or not sku_id:
+        raise ValueError(f"Contrato de evento inválido: type={event_type!r}, sku_id={sku_id!r}")
+
+    parsed: dict[str, Any] = {
+        "event_type": event_type,
+        "sku_id": sku_id,
+        "version_ts": int(data.get("version_ts") or 0),
+    }
+
+    if "stock_quantity" in data and data["stock_quantity"] is not None:
+        stock = int(data["stock_quantity"])
+        if stock &lt; 0:
+            raise ValueError(f"Estoque negativo rejeitado para SKU {sku_id}: {stock}")
+        parsed["stock_quantity"] = stock
+
+    if "sale_price" in data and data["sale_price"] is not None:
+        try:
+            price = Decimal(str(data["sale_price"])).quantize(Decimal("0.01"))
+        except InvalidOperation as exc:
+            raise ValueError(f"Preço inválido para SKU {sku_id}: {data['sale_price']!r}") from exc
+        if price &lt; Decimal("0.00"):
+            raise ValueError(f"Preço negativo rejeitado para SKU {sku_id}: {price}")
+        parsed["sale_price"] = price
+
+    if "list_price" in data and data["list_price"] is not None:
+        parsed["list_price"] = Decimal(str(data["list_price"])).quantize(Decimal("0.01"))
+
+    return parsed
+
+
+def process_catalog_events_microbatch(
+    raw_messages: list[str | bytes | dict],
+    dead_letter_callback=None,
+    notify_websockets: bool = True,
+) -&gt; dict[str, int]:
+    """
+    Motor de Micro-Batching para Kafka / Redis Streams:
+    1. Desvia mensagens venenosas (poison pills) para a Dead-Letter Topic sem travar a partição.
+    2. Deduplica (coalesce) múltiplos eventos do mesmo SKU dentro da janela do micro-lote.
+    3. Atualiza o PostgreSQL em uma única operação `bulk_update` sob lock de linha.
+    4. Invalida seletivamente no Redis apenas as chaves dos SKUs/Produtos tocados pelo lote.
+    """
+    latest_by_sku: dict[str, dict[str, Any]] = {}
+    valid_count = 0
+    dlq_count = 0
+
+    for raw_msg in raw_messages:
+        try:
+            evt = parse_and_validate_catalog_event(raw_msg)
+        except (ValueError, TypeError, json.JSONDecodeError) as exc:
+            dlq_count += 1
+            logger.error("event_routed_to_dlt err=%s payload=%r", exc, raw_msg)
+            if dead_letter_callback is not None:
+                dead_letter_callback(raw_msg, str(exc))
+            continue
+
+        valid_count += 1
+        sku_id = evt["sku_id"]
+        existing = latest_by_sku.get(sku_id)
+
+        # Se já vimos um evento mais novo para o mesmo SKU neste lote, preservamos a versão mais recente
+        if existing is not None and evt["version_ts"] &lt; existing.get("version_ts", 0):
+            continue
+
+        latest_by_sku[sku_id] = {**(existing or {}), **evt}
+
+    if not latest_by_sku:
+        return {"valid_events": valid_count, "skus_updated": 0, "dlq_count": dlq_count}
+
+    sku_ids = list(latest_by_sku.keys())
+    skus_to_update: list[Sku] = []
+    touched_product_ids: set[str] = set()
+
+    with transaction.atomic():
+        locked_skus = (
+            Sku.objects.select_for_update(of=("self",))
+            .select_related("product")
+            .filter(external_id__in=sku_ids)
+        )
+
+        for sku_obj in locked_skus:
+            delta = latest_by_sku[sku_obj.external_id]
+            dirty = False
+
+            if "stock_quantity" in delta and sku_obj.stock_quantity != delta["stock_quantity"]:
+                sku_obj.stock_quantity = delta["stock_quantity"]
+                dirty = True
+
+            if "sale_price" in delta and sku_obj.sale_price != delta["sale_price"]:
+                sku_obj.sale_price = delta["sale_price"]
+                dirty = True
+
+            if "list_price" in delta and sku_obj.list_price != delta["list_price"]:
+                sku_obj.list_price = delta["list_price"]
+                dirty = True
+
+            if dirty:
+                skus_to_update.append(sku_obj)
+                touched_product_ids.add(sku_obj.product.external_id)
+
+        if skus_to_update:
+            Sku.objects.bulk_update(
+                skus_to_update,
+                fields=["stock_quantity", "sale_price", "list_price"],
+                batch_size=500,
+            )
+
+    # Invalidação SELETIVA no Redis: apaga apenas as chaves dos SKUs alterados no micro-lote
+    keys_to_delete = [f"catalog:sku:v1:{sid}" for sid in sku_ids]
+    keys_to_delete.extend(f"catalog:product:v1:{pid}" for pid in touched_product_ids)
+    cache.delete_many(keys_to_delete)
+
+    if hasattr(cache, "delete_pattern"):
+        for sid in sku_ids:
+            cache.delete_pattern(f"freight:v1:*:{sid}:*")
+
+    # Broadcast em tempo real via Django Channels para navegadores que estão na PDP do produto
+    if notify_websockets and skus_to_update:
+        channel_layer = get_channel_layer()
+        if channel_layer is not None:
+            for sku_obj in skus_to_update:
+                async_to_sync(channel_layer.group_send)(
+                    f"product_{sku_obj.product.external_id}",
+                    {
+                        "type": "catalog.sku.updated",
+                        "product_id": sku_obj.product.external_id,
+                        "sku_id": sku_obj.external_id,
+                        "sale_price": str(sku_obj.sale_price),
+                        "stock_quantity": sku_obj.stock_quantity,
+                        "in_stock": sku_obj.stock_quantity &gt; 0,
+                    },
+                )
+
+    return {
+        "valid_events": valid_count,
+        "skus_updated": len(skus_to_update),
+        "dlq_count": dlq_count,
+    }
+
+
+def consume_redis_stream_microbatch_tick(
+    redis_conn,
+    stream_key: str = "stream:catalog:events",
+    group_name: str = "cg-integracao-api",
+    consumer_name: str = "worker-stream-1",
+    max_batch: int = 200,
+    block_ms: int = 500,
+) -&gt; dict[str, int]:
+    """
+    Consome um micro-lote do Redis Streams via `XREADGROUP`, aplica no banco + cache
+    e só executa `XACK` manual após o commit da transação!
+    """
+    try:
+        redis_conn.xgroup_create(stream_key, group_name, id="0", mkstream=True)
+    except Exception:
+        pass  # Consumer Group já inicializado
+
+    entries = redis_conn.xreadgroup(
+        groupname=group_name,
+        consumername=consumer_name,
+        streams={stream_key: "&gt;"},
+        count=max_batch,
+        block=block_ms,
+    )
+    if not entries:
+        return {"valid_events": 0, "skus_updated": 0, "dlq_count": 0}
+
+    entry_ids: list[bytes | str] = []
+    payloads: list[str | bytes] = []
+
+    for _stream, messages in entries:
+        for msg_id, fields in messages:
+            entry_ids.append(msg_id)
+            raw_json = fields.get(b"payload") or fields.get("payload") or b"{}"
+            payloads.append(raw_json)
+
+    def push_to_dlt(corrupted_payload, reason: str):
+        redis_conn.xadd(
+            f"{stream_key}:dlt",
+            {"payload": corrupted_payload, "error": reason},
+            maxlen=10000,
+            approximate=True,
+        )
+
+    stats = process_catalog_events_microbatch(payloads, dead_letter_callback=push_to_dlt)
+
+    # Commit manual do offset (XACK) SOMENTE após o bulk_update no Postgres e invalidação no Redis!
+    if entry_ids:
+        redis_conn.xack(stream_key, group_name, *entry_ids)
+
+    return stats</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 8.1:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Publicar Eventos de Estoque/Preço no Kafka sem Chave de Partição (<code>key=None</code>):</strong> Sem <code>key=sku_id.encode()</code>, o producer distribui os eventos em <em>round-robin</em> entre diferentes partições. O evento <code>estoque=10</code> cai na Partição 0 e o evento seguinte <code>estoque=0</code> cai na Partição 1; se o Consumer da Partição 0 estiver 50ms mais lento que o da Partição 1, ele sobrescreverá o estoque esgotado (<code>0</code>) de volta para <code>10</code>!</li>
+            <li><strong>Pitfall 2 — Deixar <code>enable.auto.commit=True</code> no Kafka (ou dar <code>XACK</code> antes de persistir no PostgreSQL):</strong> Com auto-commit ligado, o cliente marca o offset como lido assim que recebe os bytes da rede. Se o container Python sofrer crash ou restart durante o <code>bulk_update</code>, todas as 200 atualizações de preço/estoque daquele lote são perdidas silenciosamente.</li>
+            <li><strong>Pitfall 3 — Poison Pill Bloqueando a Partição em Loop Infinito:</strong> Se um evento vier com JSON truncado ou preço inválido e o consumer apenas estourar exceção sem avançar o offset, a partição inteira fica travada relendo a mesma mensagem defeituosa eternamente. Desvie erros de schema para um <strong>Dead-Letter Topic (DLT)</strong> e avance o offset.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: Fila Tradicional (RabbitMQ/Celery) vs. Apache Kafka vs. Redis Streams</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Arquitetural</th>
+                <th>Fila Tradicional (RabbitMQ + Celery)</th>
+                <th>Apache Kafka (Event Streaming)</th>
+                <th>Redis Streams (<code>XADD</code> / <code>XREADGROUP</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Persistência após Leitura</strong></td>
+                <td>Mensagem é <strong>removida</strong> após o <code>ACK</code></td>
+                <td>Log imutável em disco retido por dias/semanas</td>
+                <td>Log em memória (com AOF/RDB) limitado por <code>MAXLEN</code></td>
+            </tr>
+            <tr>
+                <td><strong>Múltiplos Sistemas Lendo o Mesmo Evento</strong></td>
+                <td>Requer binding prévio de múltiplas filas a uma Exchange</td>
+                <td><strong>Nativo via Consumer Groups</strong> independentes e replay de offset</td>
+                <td><strong>Nativo via Consumer Groups</strong> (<code>XGROUP CREATE</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Garantia de Ordem por <code>sku_id</code></strong></td>
+                <td>Não garantida quando há múltiplos workers na mesma fila</td>
+                <td><strong>Estrita por Partition Key (<code>key=sku_id</code>)</strong></td>
+                <td><strong>Estrita</strong> dentro da mesma chave de Stream</td>
+            </tr>
+            <tr>
+                <td><strong>Caso de Uso Ideal no E-commerce</strong></td>
+                <td>Disparo de OTP, envio de e-mail, workflows <code>chord</code></td>
+                <td>Barramento corporativo de eventos ERP &harr; Loja &harr; Data Lake</td>
+                <td>Streaming de baixa latência já aproveitando o cluster Redis</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/integracao-api/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/integracao/streaming_consumer.py</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar <code>process_catalog_events_microbatch</code> e <code>consume_redis_stream_microbatch_tick</code> processando eventos <code>estoque.atualizado</code> e <code>preco.atualizado</code> em micro-lotes com deduplicação (<em>coalescing</em>), envio de mensagens inválidas para Dead-Letter Stream, <code>Sku.objects.bulk_update</code> e invalidação seletiva no Redis.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom8-mod8-2"></span>
+    <h2>2. Módulo 8.2 — Streaming HTTP no Django (<code>StreamingHttpResponse</code>) e Server-Sent Events (SSE)</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Problema Real 1: OOMKilled (Exit Code 137) ao Exportar 100.000 Produtos em CSV/JSON:</strong></h4>
+    <h4>Parceiros de marketplace (Google Shopping, Buscapé, Meta Catalog) e auditores internos precisam baixar periodicamente o feed completo de catálogo da loja contendo <strong>100.000 produtos/SKUs</strong> (<code>GET /integracao/catalogo/export.csv</code>).</h4>
+    <ul>
+        <li>Se um desenvolvedor usar <code>HttpResponse</code> tradicional com <code>for sku in Sku.objects.select_related("product").all():</code>, duas explosões de memória acontecem ao mesmo tempo:
+            <ol>
+                <li>O <code>QuerySet</code> padrão do Django carrega e guarda todas as <strong>100.000 instâncias de <code>Model</code></strong> dentro do cache interno <code>queryset._result_cache</code> na memória RAM (~500 MB);</li>
+                <li>O buffer <code>io.StringIO()</code> acumula o arquivo CSV inteiro de 100.000 linhas em memória antes de enviar o primeiro byte pela rede (~200 MB).</li>
+            </ol>
+        </li>
+        <li>Basta que dois crawlers solicitem o feed simultaneamente para o container estourar o limite de 1 GB de RAM e morrer com <strong><code>OOMKilled (Exit Code 137)</code></strong>, derrubando todas as requisições em andamento naquele processo!</li>
+    </ul>
+
+    <h4><strong>A Solução de Engenharia com Memória Constante <code>O(1)</code>:</strong></h4>
+    <h4>Combinar três peças nativas do Python e do Django:</h4>
+    <ol>
+        <li><strong><code>QuerySet.values_list(...).iterator(chunk_size=2000)</code>:</strong> Não preenche <code>_result_cache</code> e não instancia objetos <code>Model</code> pesados; busca tuplas enxutas do PostgreSQL em lotes de 2.000 linhas por vez e descarta o lote anterior da RAM à medida que avança;</li>
+        <li><strong>Generator Python (<code>yield</code>) + Pseudo-Buffer (<code>CsvEchoBuffer</code>):</strong> Formata 1 linha CSV por vez no <code>yield</code>, mantendo apenas alguns kilobytes na memória;</li>
+        <li><strong><code>StreamingHttpResponse(generator, content_type="text/csv")</code> + <code>X-Accel-Buffering: no</code>:</strong> Transmite os chunks HTTP progressivamente para o cliente com consumo de RAM <strong>estável em ~20 MB</strong>, seja para 10 mil ou 10 milhões de produtos!</li>
+    </ol>
+
+    <h4><strong>Problema Real 2: Acompanhamento ao Vivo do Pagamento PIX e Status do Pedido com Server-Sent Events (SSE):</strong></h4>
+    <h4>Quando o cliente gera o QR Code do <strong>PIX</strong> no checkout do Armazém Paraíba e paga no aplicativo do banco, ele espera que a tela do navegador mude instantaneamente de <strong><code>Aguardando PIX</code></strong> &rarr; <strong><code>Pagamento Aprovado</code></strong> &rarr; <strong><code>Em Separação</code></strong> sem precisar recarregar a página e sem o custo de 10.000 clientes fazendo <em>HTTP Polling</em> a cada segundo no banco de dados.</h4>
+    <ul>
+        <li>Como essa notificação é <strong>100% unidirecional (Servidor &rarr; Navegador)</strong>, o padrão <strong>Server-Sent Events (SSE — <code>Content-Type: text/event-stream</code>)</strong> é imbatível: funciona sobre HTTP padrão, reconecta sozinho nativamente via <code>new EventSource(url)</code> no React 18 e exige apenas um <code>async generator</code> dentro de <code>StreamingHttpResponse</code> rodando sob ASGI!</li>
+    </ul>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Exportação de 100.000 Produtos em <code>O(1)</code> RAM + Endpoint SSE Assíncrono no Django + Hook React <code>EventSource</code> (<code>integracao/streaming_views.py</code> e <code>useOrderStatusSse.js</code>)</strong></h4>
+    <pre><code># 1. ecommerce-lab/integracao-api/integracao/streaming_views.py
+import asyncio
+import csv
+import json
+from typing import AsyncIterator, Iterator
+
+from django.core.cache import cache
+from django.http import HttpRequest, StreamingHttpResponse
+from .models import Sku
+
+
+class CsvEchoBuffer:
+    """
+    Pseudo-buffer que implementa apenas o método .write() exigido pelo csv.writer.
+    Em vez de acumular todas as 100.000 linhas na memória RAM (como faria um StringIO),
+    retorna imediatamente a linha recém-formatada para ser emitida pelo `yield`.
+    """
+
+    def write(self, value: str) -&gt; str:
+        return value
+
+
+def generate_catalog_csv_chunks(chunk_size: int = 2000) -&gt; Iterator[str]:
+    """
+    Generator de memória constante O(1) para exportação de 100.000+ SKUs.
+    Combina .values_list() + .iterator(chunk_size=2000) para máximo throughput e mínimo uso de RAM.
+    """
+    pseudo_buffer = CsvEchoBuffer()
+    writer = csv.writer(pseudo_buffer)
+
+    # Emite o cabeçalho CSV imediatamente no 1º chunk
+    yield writer.writerow(
+        ["sku_id", "product_id", "sku_name", "category_name", "list_price", "sale_price", "stock_quantity"]
+    )
+
+    qs = (
+        Sku.objects.filter(is_active=True)
+        .select_related("product", "product__category")
+        .order_by("id")
+        .values_list(
+            "external_id",
+            "product__external_id",
+            "name",
+            "product__category__name",
+            "list_price",
+            "sale_price",
+            "stock_quantity",
+        )
+    )
+
+    for row in qs.iterator(chunk_size=chunk_size):
+        sku_id, prod_id, sku_name, cat_name, list_price, sale_price, stock = row
+        yield writer.writerow(
+            [
+                sku_id,
+                prod_id,
+                sku_name,
+                cat_name or "",
+                f"{list_price:.2f}",
+                f"{sale_price:.2f}",
+                stock,
+            ]
+        )
+
+
+def export_catalog_100k_csv_view(request: HttpRequest) -&gt; StreamingHttpResponse:
+    """
+    GET /integracao/catalogo/export.csv
+    Transmite 100.000 produtos via StreamingHttpResponse com consumo constante de RAM.
+    """
+    response = StreamingHttpResponse(
+        streaming_content=generate_catalog_csv_chunks(chunk_size=2000),
+        content_type="text/csv; charset=utf-8",
+    )
+    response["Content-Disposition"] = 'attachment; filename="catalogo-100k-armazem.csv"'
+    response["Cache-Control"] = "no-store"
+    response["X-Accel-Buffering"] = "no"  # Instrui o NGINX a não reter chunks em buffer
+    return response
+
+
+# ============================================================================
+# Server-Sent Events (SSE): GET /integracao/pedidos/&lt;order_id&gt;/stream
+# ============================================================================
+TERMINAL_STATUSES = {"IN_SEPARATION", "SHIPPED", "DELIVERED", "CANCELLED"}
+
+
+def encode_sse_message(
+    payload: dict,
+    event_name: str = "order_status",
+    event_id: str | None = None,
+    retry_ms: int | None = None,
+) -&gt; str:
+    """
+    Formata uma mensagem conforme a especificação oficial W3C Server-Sent Events.
+    Obrigatoriamente finalizada por duas quebras de linha (`\n\n`).
+    """
+    lines: list[str] = []
+    if event_id is not None:
+        lines.append(f"id: {event_id}")
+    if retry_ms is not None:
+        lines.append(f"retry: {retry_ms}")
+    if event_name:
+        lines.append(f"event: {event_name}")
+    lines.append(f"data: {json.dumps(payload, ensure_ascii=False)}")
+    return "\n".join(lines) + "\n\n"
+
+
+async def stream_order_status_events(
+    order_id: str,
+    poll_interval_sec: float = 1.0,
+    max_cycles: int = 180,
+) -&gt; AsyncIterator[str]:
+    """
+    Async Generator que monitora o estado do pedido no Redis (`order:status:v1:&lt;order_id&gt;`)
+    e emite eventos SSE sempre que ocorre transição (AWAITING_PIX -&gt; PAYMENT_APPROVED -&gt; IN_SEPARATION).
+    """
+    redis_key = f"order:status:v1:{order_id}"
+    last_status: str | None = None
+    seq = 0
+
+    for cycle in range(max_cycles):
+        snapshot = cache.get(redis_key) or {"status": "AWAITING_PIX", "updated_at": None}
+        current_status = snapshot.get("status", "AWAITING_PIX")
+
+        if current_status != last_status:
+            seq += 1
+            last_status = current_status
+            yield encode_sse_message(
+                payload={
+                    "orderId": order_id,
+                    "status": current_status,
+                    "updatedAt": snapshot.get("updated_at"),
+                },
+                event_name="order_status",
+                event_id=f"{order_id}-{seq}",
+                retry_ms=3000 if seq == 1 else None,
+            )
+            if current_status in TERMINAL_STATUSES:
+                break
+        elif cycle &gt; 0 and cycle % 15 == 0:
+            # Comentário SSE de heartbeat para evitar que proxies/Load Balancers fechem a conexão por idle timeout
+            yield ": heartbeat\n\n"
+
+        if poll_interval_sec &gt; 0:
+            await asyncio.sleep(poll_interval_sec)
+
+
+async def order_status_sse_view(request: HttpRequest, order_id: str) -&gt; StreamingHttpResponse:
+    """
+    GET /integracao/pedidos/&lt;order_id&gt;/stream
+    """
+    response = StreamingHttpResponse(
+        streaming_content=stream_order_status_events(order_id=order_id),
+        content_type="text/event-stream; charset=utf-8",
+    )
+    response["Cache-Control"] = "no-cache, no-transform"
+    response["X-Accel-Buffering"] = "no"
+    return response</code></pre>
+
+    <pre><code>// 2. ecommerce-lab/storefront/src/plugins/hooks/useOrderStatusSse.js
+import { useState, useEffect } from 'react';
+
+const ORDER_STATUS_LABELS = {
+  AWAITING_PIX: 'Aguardando Pagamento PIX',
+  PAYMENT_APPROVED: 'Pagamento PIX Aprovado!',
+  IN_SEPARATION: 'Pedido em Separação no Centro de Distribuição',
+};
+
+/**
+ * Custom Hook React 18 para consumir o stream SSE `GET /integracao/pedidos/&lt;id&gt;/stream`
+ * com blindagem de posse (ownerOrderId — ADR 015) e fechamento determinístico da conexão.
+ */
+export function useOrderStatusSse(orderId) {
+  const [streamState, setStreamState] = useState({
+    ownerOrderId: orderId,
+    status: 'AWAITING_PIX',
+    label: ORDER_STATUS_LABELS.AWAITING_PIX,
+    connected: false,
+  });
+
+  useEffect(() =&gt; {
+    if (!orderId || typeof window === 'undefined' || typeof window.EventSource === 'undefined') {
+      return undefined;
+    }
+
+    const eventSource = new window.EventSource(
+      `/integracao/pedidos/${encodeURIComponent(orderId)}/stream`
+    );
+
+    eventSource.onopen = () =&gt; {
+      setStreamState((prev) =&gt; ({
+        ...prev,
+        ownerOrderId: orderId,
+        connected: true,
+      }));
+    };
+
+    const handleStatusEvent = (event) =&gt; {
+      try {
+        const data = JSON.parse(event.data);
+        if (data.orderId !== orderId) return; // Guarda de posse ADR 015
+
+        setStreamState({
+          ownerOrderId: orderId,
+          status: data.status,
+          label: ORDER_STATUS_LABELS[data.status] || data.status,
+          connected: true,
+        });
+
+        // Encerra o stream quando o pedido chega à etapa final do acompanhamento de checkout
+        if (data.status === 'IN_SEPARATION' || data.status === 'CANCELLED') {
+          eventSource.close();
+        }
+      } catch (err) {
+        console.warn('[SSE Order Stream] Erro ao parsear frame:', err);
+      }
+    };
+
+    eventSource.addEventListener('order_status', handleStatusEvent);
+
+    eventSource.onerror = () =&gt; {
+      setStreamState((prev) =&gt; ({ ...prev, connected: false }));
+    };
+
+    return () =&gt; {
+      eventSource.removeEventListener('order_status', handleStatusEvent);
+      eventSource.close();
+    };
+  }, [orderId]);
+
+  const isOwner = streamState.ownerOrderId === orderId;
+  return isOwner
+    ? streamState
+    : {
+        ownerOrderId: orderId,
+        status: 'AWAITING_PIX',
+        label: ORDER_STATUS_LABELS.AWAITING_PIX,
+        connected: false,
+      };
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 8.2:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Esquecer o cabeçalho <code>X-Accel-Buffering: no</code> e <code>Cache-Control: no-cache, no-transform</code> no SSE:</strong> Sem esses headers, o NGINX e middlewares de compressão GZip retêm os eventos SSE em um buffer interno de 4KB/8KB esperando acumular mais bytes. O cliente paga o PIX, mas o navegador só recebe o evento minutos depois quando o stream fecha!</li>
+            <li><strong>Pitfall 2 — Não chamar <code>eventSource.close()</code> no cleanup do <code>useEffect</code> no React:</strong> Todo objeto <code>new EventSource()</code> mantém um socket HTTP aberto. Em HTTP/1.1, o navegador permite no máximo 6 conexões abertas por domínio; vazar instâncias de <code>EventSource</code> bloqueia completamente o carregamento da loja.</li>
+            <li><strong>Pitfall 3 — Usar <code>.prefetch_related()</code> indiscriminadamente ou esquecer <code>chunk_size=2000</code> no <code>QuerySet.iterator()</code>:</strong> Para exportação tabular linear de 100.000 linhas, combine <code>select_related()</code> + <code>values_list()</code> + <code>iterator(chunk_size=2000)</code>, evitando instanciar 100.000 objetos <code>Model</code> completos na memória.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: <code>HttpResponse</code> Padrão vs. <code>StreamingHttpResponse</code> (CSV) vs. Server-Sent Events (SSE)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Característica</th>
+                <th><code>HttpResponse</code> Padrão</th>
+                <th><code>StreamingHttpResponse</code> + <code>iterator(chunk_size=2000)</code></th>
+                <th>Server-Sent Events (SSE — <code>text/event-stream</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Consumo de Memória RAM (100k linhas)</strong></td>
+                <td><strong><code>O(N)</code> (~500 MB a 900 MB)</strong> — Alto risco de <em>OOMKilled</em></td>
+                <td><strong><code>O(1)</code> (~20 MB constantes)</strong> — Envia e descarta blocos de 2.000</td>
+                <td><strong><code>O(1)</code> (~2 KB por frame)</strong></td>
+            </tr>
+            <tr>
+                <td><strong>Time to First Byte (TTFB)</strong></td>
+                <td>Lento (só envia após montar 100% do arquivo)</td>
+                <td><strong>Imediato</strong> (envia cabeçalho CSV no 1º milissegundo)</td>
+                <td><strong>Imediato</strong> (mantém conexão aberta para push de eventos)</td>
+            </tr>
+            <tr>
+                <td><strong>Reconexão Automática no Browser</strong></td>
+                <td>N/A (download de arquivo)</td>
+                <td>N/A (download de arquivo)</td>
+                <td><strong>Nativa no <code>EventSource</code></strong> (reenvia header <code>Last-Event-ID</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Servidor Recomendado</strong></td>
+                <td>WSGI ou ASGI</td>
+                <td>WSGI ou ASGI</td>
+                <td><strong>Obrigatório ASGI (<code>async def</code> + Uvicorn)</strong> para não prender threads</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/integracao/streaming_views.py</code> e <code>ecommerce-lab/storefront/src/plugins/hooks/useOrderStatusSse.js</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Implementar o endpoint <code>GET /integracao/catalogo/export.csv</code> transmitindo 100.000 produtos via <code>StreamingHttpResponse</code> + <code>iterator(chunk_size=2000)</code>.</li>
+                <li>Implementar o endpoint SSE <code>GET /integracao/pedidos/&lt;order_id&gt;/stream</code> no Django ASGI e o hook <code>useOrderStatusSse</code> no Storefront React.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <span class="anchor-h2" id="ecom8-mod8-3"></span>
+    <h2>3. Módulo 8.3 — Tempo Real Bidirecional com ASGI e Django Channels (WebSockets)</h2>
+
+    <h3>Etapa 1 — Conceito Direto ao Ponto &amp; Problema Real de E-commerce</h3>
+
+    <h4><strong>Quando Usar WebSockets (Django Channels) em Vez de SSE?</strong></h4>
+    <h4>Enquanto o Server-Sent Events (SSE) é perfeito para fluxos unidirecionais simples (Servidor &rarr; Cliente), existem cenários no e-commerce onde precisamos de <strong>comunicação bidirecional full-duplex</strong> ou de <strong>multiplexação dinâmica de grupos de broadcast</strong> em um único canal persistente:</h4>
+    <ul>
+        <li>O cliente navega pela PDP ou pelo Checkout e o front-end envia comandos pelo mesmo socket (<code>{"action": "SWITCH_PRODUCT", "product_id": "prod101"}</code> ou heartbeats <code>{"action": "PING"}</code>) sem abrir novas conexões HTTP;</li>
+        <li>Simultaneamente, quando um <strong>Celery Worker</strong> ou o <strong>Consumer de Event Streaming (Módulo 8.1)</strong> processa uma queda de preço ou esgotamento de estoque do <code>prod101</code>, ele publica uma única mensagem de broadcast no grupo <code>product_prod101</code> do <strong>Channel Layer (<code>channels_redis</code>)</strong>, atualizando imediatamente todos os milhares de navegadores que estão visualizando aquele produto!</li>
+    </ul>
+
+    <h4><strong>Como Funciona a Arquitetura ASGI + <code>ProtocolTypeRouter</code> + <code>RedisChannelLayer</code>:</strong></h4>
+    <ol>
+        <li><strong>Servidor ASGI (Uvicorn / Daphne):</strong> Substitui o WSGI tradicional como ponto de entrada. Para cada conexão que chega, o servidor cria um dicionário <code>scope</code> (<code>scope["type"] == "http"</code> ou <code>scope["type"] == "websocket"</code>).</li>
+        <li><strong><code>ProtocolTypeRouter</code> (<code>config/asgi.py</code>):</strong> Direciona requisições HTTP normais (e SSE) para <code>get_asgi_application()</code> do Django, e conexões <code>ws://</code> ou <code>wss://</code> para a pilha <code>AuthMiddlewareStack(URLRouter(...))</code> do <strong>Django Channels</strong>.</li>
+        <li><strong><code>RedisChannelLayer</code> (<code>channels_redis.core.RedisChannelLayer</code>):</strong> É a espinha dorsal que interliga processos diferentes. Um Celery Worker (processo síncrono em outro container) chama <code>async_to_sync(channel_layer.group_send)("order_PED9001", {"type": "order.status.changed", ...})</code>. O <code>channels_redis</code> entrega esse evento via Redis para todos os containers ASGI que possuem sockets WebSocket inscritos no grupo <code>order_PED9001</code>, invocando automaticamente o método <code>async def order_status_changed(self, event)</code> dentro do <code>AsyncJsonWebsocketConsumer</code>!</li>
+    </ol>
+
+    <h3>Etapa 2 — Código de Produção, Armadilhas &amp; Tabela Comparativa</h3>
+
+    <h4><strong>Exemplo de Produção: Roteador ASGI (<code>config/asgi.py</code>), <code>AsyncJsonWebsocketConsumer</code> e Broadcast Cross-Process (<code>integracao/consumers.py</code>)</strong></h4>
+    <pre><code># 1. ecommerce-lab/integracao-api/config/asgi.py
+import os
+from channels.auth import AuthMiddlewareStack
+from channels.routing import ProtocolTypeRouter, URLRouter
+from django.core.asgi import get_asgi_application
+from django.urls import re_path
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+# IMPORTANTE: Inicializar a aplicação ASGI do Django ANTES de importar consumers que usam models!
+django_asgi_app = get_asgi_application()
+
+from integracao.consumers import EcommerceRealtimeConsumer  # noqa: E402
+
+websocket_urlpatterns = [
+    re_path(
+        r"^ws/integracao/pedidos/(?P&lt;order_id&gt;[\w-]+)/$",
+        EcommerceRealtimeConsumer.as_asgi(),
+    ),
+    re_path(
+        r"^ws/integracao/produtos/(?P&lt;product_id&gt;[\w-]+)/$",
+        EcommerceRealtimeConsumer.as_asgi(),
+    ),
+]
+
+application = ProtocolTypeRouter(
+    {
+        "http": django_asgi_app,
+        "websocket": AuthMiddlewareStack(URLRouter(websocket_urlpatterns)),
+    }
+)</code></pre>
+
+    <pre><code># 2. ecommerce-lab/integracao-api/integracao/consumers.py
+from asgiref.sync import async_to_sync
+from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from channels.layers import get_channel_layer
+from django.core.cache import cache
+from django.utils import timezone
+
+
+class EcommerceRealtimeConsumer(AsyncJsonWebsocketConsumer):
+    """
+    Consumer WebSocket Assíncrono (Django Channels + channels_redis):
+    - Inscreve a conexão do navegador nos grupos `order_&lt;order_id&gt;` e/ou `product_&lt;product_id&gt;`.
+    - Suporta mensagens bidirecionais do cliente (`PING` e `SWITCH_PRODUCT` na navegação de PDP sem desmontar).
+    - Recebe broadcasts disparados por Celery Workers ou pelo Consumer Kafka/Redis Streams.
+    """
+
+    async def connect(self):
+        url_kwargs = self.scope.get("url_route", {}).get("kwargs", {})
+        self.order_id = url_kwargs.get("order_id")
+        self.product_id = url_kwargs.get("product_id")
+        self.subscribed_groups: list[str] = []
+
+        if self.order_id:
+            order_group = f"order_{self.order_id}"
+            await self.channel_layer.group_add(order_group, self.channel_name)
+            self.subscribed_groups.append(order_group)
+
+        if self.product_id:
+            product_group = f"product_{self.product_id}"
+            await self.channel_layer.group_add(product_group, self.channel_name)
+            self.subscribed_groups.append(product_group)
+
+        if not self.subscribed_groups:
+            await self.close(code=4000)
+            return
+
+        await self.accept()
+        await self.send_json(
+            {
+                "type": "WS_CONNECTED",
+                "groups": self.subscribed_groups,
+            }
+        )
+
+    async def disconnect(self, close_code):
+        # Limpeza obrigatória: remove o canal de todos os grupos no Redis
+        for group_name in getattr(self, "subscribed_groups", []):
+            await self.channel_layer.group_discard(group_name, self.channel_name)
+
+    async def receive_json(self, content, **kwargs):
+        action = content.get("action")
+
+        if action == "PING":
+            await self.send_json({"type": "PONG", "timestamp": timezone.now().isoformat()})
+
+        elif action == "SWITCH_PRODUCT" and content.get("product_id"):
+            # Suporte nativo ao ADR 015: quando o usuário navega do Produto A para o Produto B
+            # sem desmontar a PDP, trocamos a inscrição do grupo WebSocket na mesma conexão TCP!
+            new_group = f"product_{content['product_id']}"
+            old_product_groups = [g for g in self.subscribed_groups if g.startswith("product_")]
+            for old_group in old_product_groups:
+                await self.channel_layer.group_discard(old_group, self.channel_name)
+                self.subscribed_groups.remove(old_group)
+
+            await self.channel_layer.group_add(new_group, self.channel_name)
+            self.subscribed_groups.append(new_group)
+            await self.send_json({"type": "PRODUCT_GROUP_SWITCHED", "group": new_group})
+
+    async def order_status_changed(self, event: dict):
+        """Acionado quando group_send publica {"type": "order.status.changed", ...}."""
+        await self.send_json(
+            {
+                "type": "ORDER_STATUS_UPDATED",
+                "orderId": event["order_id"],
+                "status": event["status"],
+                "updatedAt": event.get("updated_at"),
+            }
+        )
+
+    async def catalog_sku_updated(self, event: dict):
+        """Acionado quando o Consumer de Estoque/Preço publica {"type": "catalog.sku.updated", ...}."""
+        await self.send_json(
+            {
+                "type": "CATALOG_SKU_UPDATED",
+                "productId": event["product_id"],
+                "skuId": event["sku_id"],
+                "salePrice": event["sale_price"],
+                "stockQuantity": event["stock_quantity"],
+                "inStock": event["in_stock"],
+            }
+        )
+
+
+def publish_order_status_transition(order_id: str, new_status: str) -&gt; dict:
+    """
+    Função invocável a partir de qualquer Celery Worker, View DRF ou Consumer Kafka:
+    1. Atualiza o estado no Redis (para clientes conectados via SSE).
+    2. Dispara broadcast imediato no grupo WebSocket `order_&lt;order_id&gt;` via RedisChannelLayer.
+    """
+    now_iso = timezone.now().isoformat()
+    payload = {"order_id": order_id, "status": new_status, "updated_at": now_iso}
+    cache.set(f"order:status:v1:{order_id}", payload, timeout=3600)
+
+    channel_layer = get_channel_layer()
+    if channel_layer is not None:
+        async_to_sync(channel_layer.group_send)(
+            f"order_{order_id}",
+            {
+                "type": "order.status.changed",
+                "order_id": order_id,
+                "status": new_status,
+                "updated_at": now_iso,
+            },
+        )
+    return payload</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>Armadilhas de Produção (Pitfalls) — Módulo 8.3:</strong></p>
+        <ul>
+            <li><strong>Pitfall 1 — Usar <code>InMemoryChannelLayer</code> em ambientes multi-processo ou Docker Compose:</strong> O <code>InMemoryChannelLayer</code> guarda os grupos apenas na memória RAM local do próprio processo Python. Quando um <strong>Celery Worker</strong> ou um <strong>Consumer Kafka</strong> (que rodam em outros containers) chamam <code>channel_layer.group_send(...)</code>, a mensagem morre na memória local do worker e <strong>nunca chega ao container ASGI onde os navegadores estão conectados</strong>! Em produção e no Docker Compose, use sempre <code>channels_redis.core.RedisChannelLayer</code>.</li>
+            <li><strong>Pitfall 2 — Executar queries síncronas do Django ORM dentro de <code>AsyncJsonWebsocketConsumer</code>:</strong> Chamar <code>Order.objects.get(...)</code> diretamente dentro de um método <code>async def</code> lança <code>SynchronousOnlyOperation</code> (ou bloqueia o Event Loop ASGI de todos os milhares de clientes conectados). Use os métodos assíncronos nativos do Django 5 (<code>await Order.objects.aget(...)</code>) ou <code>await database_sync_to_async(...)</code>.</li>
+            <li><strong>Pitfall 3 — Esquecer de chamar <code>group_discard</code> no método <code>disconnect</code>:</strong> Se o socket fechar e o canal não for removido do grupo no Redis, o <code>RedisChannelLayer</code> continuará tentando empilhar mensagens para canais fantasmas até o TTL de expiração.</li>
+        </ul>
+    </div>
+
+    <h4><strong>Tabela Comparativa: HTTP Polling vs. Server-Sent Events (SSE) vs. WebSockets (Django Channels)</strong></h4>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Técnico</th>
+                <th>HTTP Short Polling (<code>setInterval</code> 2s)</th>
+                <th>Server-Sent Events (SSE — <code>EventSource</code>)</th>
+                <th>WebSockets (ASGI + Django Channels)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Direção da Comunicação</strong></td>
+                <td>Cliente &rarr; Servidor (Request/Response)</td>
+                <td><strong>Unidirecional</strong> (Servidor &rarr; Cliente)</td>
+                <td><strong>Bidirecional Full-Duplex</strong> (Cliente &harr; Servidor)</td>
+            </tr>
+            <tr>
+                <td><strong>Protocolo de Transporte</strong></td>
+                <td>HTTP/1.1 ou HTTP/2 repetitivo</td>
+                <td>HTTP padrão (<code>Content-Type: text/event-stream</code>)</td>
+                <td>Upgrade TCP <code>ws://</code> / <code>wss://</code> (RFC 6455)</td>
+            </tr>
+            <tr>
+                <td><strong>Overhead de Rede e Banco</strong></td>
+                <td><strong>Altíssimo</strong> (99% das requisições retornam <em>"nada mudou"</em>)</td>
+                <td><strong>Baixíssimo</strong> (envia bytes apenas na transição de estado)</td>
+                <td><strong>Mínimo</strong> (frames binários/JSON sob demanda via Pub/Sub)</td>
+            </tr>
+            <tr>
+                <td><strong>Troca Dinâmica de Tópico (ex.: Troca de Produto ADR 015)</strong></td>
+                <td>Muda parâmetro da URL no próximo poll</td>
+                <td>Requer fechar <code>EventSource</code> antigo e abrir um novo</td>
+                <td><strong>Nativa no mesmo socket</strong> (<code>send_json({"action": "SWITCH_PRODUCT"})</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Caso de Uso no E-commerce LAB</strong></td>
+                <td>Evitar em fluxos de tempo real</td>
+                <td>Tela de espera de aprovação de <strong>Pagamento PIX</strong></td>
+                <td><strong>Alertas ao vivo de Estoque/Preço na PDP</strong> + Broadcast cross-process</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>Etapa 3 — Entrega Contínua no Monorepo (<code>ecommerce-lab/</code>)</h3>
+    <ul>
+        <li><strong>Diretório da Entrega:</strong> <code>ecommerce-lab/integracao-api/config/asgi.py</code>, <code>config/settings.py</code> e <code>integracao/consumers.py</code>.</li>
+        <li><strong>O que construir:</strong>
+            <ol>
+                <li>Configurar <code>CHANNEL_LAYERS</code> com <code>channels_redis.core.RedisChannelLayer</code> e o <code>ProtocolTypeRouter</code> em <code>config/asgi.py</code>.</li>
+                <li>Implementar <code>EcommerceRealtimeConsumer</code> e <code>publish_order_status_transition</code>, integrando os eventos do Consumer de Estoque/Preço e as transições de pedido em tempo real com o Storefront.</li>
+            </ol>
+        </li>
+    </ul>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="ecom8-lab"></span>
+        <h2>4. Projeto Prático 8: Stream de Atualização de Estoque/Preço e Notificação de Status de Pedido + Mapa Geral de Entregas</h2>
+
+        <h3>4.1 Objetivo e Contexto de Engenharia</h3>
+        <h4>Construir e testar o serviço completo de <strong>Streaming Ponta a Ponta</strong> acoplado ao projeto Django (<code>integracao-api/</code>) e conectado ao Storefront React (<code>storefront/</code>), fechando a <strong>Fase 5</strong> do monorepo <code>ecommerce-lab/</code>.</h4>
+
+        <h3>4.2 Os 3 Requisitos Obrigatórios de Aceite (Definition of Done)</h3>
+        <ol>
+            <li><strong>Requisito 1 — Event Streaming Consumer (Micro-Batching + Invalidação Seletiva no Redis):</strong> Um consumidor Python (Kafka ou Redis Streams) que lê um stream contínuo de eventos <code>estoque.atualizado</code> e <code>preco.atualizado</code>, deduplica eventos do mesmo SKU no micro-lote, desvia mensagens corrompidas para Dead-Letter Topic, atualiza o PostgreSQL em lote (<code>bulk_update</code>) e <strong>invalida seletivamente apenas as chaves de cache dos produtos/SKUs afetados no Redis</strong>.</li>
+            <li><strong>Requisito 2 — HTTP Streaming via Server-Sent Events (<code>GET /integracao/pedidos/&lt;id&gt;/stream</code>):</strong> Um endpoint SSE assíncrono que emite em tempo real para o front-end as transições de status do pedido (<strong><code>AWAITING_PIX</code> &rarr; <code>PAYMENT_APPROVED</code> &rarr; <code>IN_SEPARATION</code></strong>) com <code>X-Accel-Buffering: no</code>.</li>
+            <li><strong>Requisito 3 — HTTP Streaming de Exportação (<code>GET /integracao/catalogo/export.csv</code>):</strong> Um endpoint de exportação de catálogo capaz de transmitir <strong>100.000 produtos</strong> via <code>StreamingHttpResponse</code> usando <code>QuerySet.values_list(...).iterator(chunk_size=2000)</code> com consumo de memória RAM constante <code>O(1)</code> sem estourar o container.</li>
+        </ol>
+
+        <h3>4.3 Implementação Completa da Suíte de Testes do Projeto Prático 8 (<code>tests/test_projeto_pratico_08.py</code>)</h3>
+        <pre><code># ecommerce-lab/integracao-api/tests/test_projeto_pratico_08.py
+import asyncio
+from decimal import Decimal
+import json
+from django.core.cache import cache
+from django.test import RequestFactory
+import pytest
+
+from integracao.streaming_consumer import process_catalog_events_microbatch
+from integracao.streaming_views import (
+    export_catalog_100k_csv_view,
+    stream_order_status_events,
+)
+from .test_projeto_pratico_05 import SkuFactory
+
+
+@pytest.fixture(autouse=True)
+def reset_redis_cache():
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.mark.django_db
+def test_req1_event_streaming_microbatch_updates_db_and_selectively_invalidates_redis():
+    """
+    Valida o Requisito 1 do Projeto Prático 8:
+    - Processa eventos `estoque.atualizado` e `preco.atualizado` em micro-lotes (`bulk_update`).
+    - Faz coalescing (deduplicação) quando o mesmo SKU recebe múltiplos eventos no mesmo lote.
+    - Envia mensagens corrompidas para a Dead-Letter Queue sem interromper o lote.
+    - Invalida SELETIVAMENTE no Redis apenas os SKUs alterados, mantendo os demais intactos!
+    """
+    sku_tv = SkuFactory(external_id="sku-tv-50", sale_price=Decimal("2499.00"), stock_quantity=10)
+    sku_gel = SkuFactory(external_id="sku-gel-375", sale_price=Decimal("3199.00"), stock_quantity=6)
+
+    # Semeia 3 chaves no cache Redis (2 serão alteradas pelo stream e 1 não será tocada)
+    cache.set("catalog:sku:v1:sku-tv-50", {"price": "2499.00"}, timeout=600)
+    cache.set("catalog:sku:v1:sku-gel-375", {"price": "3199.00"}, timeout=600)
+    cache.set("catalog:sku:v1:sku-fogao-intacto", {"price": "1499.00"}, timeout=600)
+
+    raw_stream_batch = [
+        json.dumps({"event_type": "preco.atualizado", "sku_id": "sku-tv-50", "sale_price": "2299.00", "version_ts": 10}),
+        json.dumps({"event_type": "estoque.atualizado", "sku_id": "sku-tv-50", "stock_quantity": 0, "version_ts": 11}),
+        json.dumps({"event_type": "preco.atualizado", "sku_id": "sku-gel-375", "sale_price": "2999.90", "version_ts": 10}),
+        json.dumps({"event_type": "evento.desconhecido", "sku_id": ""}),  # Poison pill -&gt; vai para DLT
+    ]
+    dlt_messages: list[tuple[str, str]] = []
+
+    stats = process_catalog_events_microbatch(
+        raw_stream_batch,
+        dead_letter_callback=lambda raw, reason: dlt_messages.append((str(raw), reason)),
+        notify_websockets=False,
+    )
+
+    assert stats["valid_events"] == 3
+    assert stats["skus_updated"] == 2
+    assert stats["dlq_count"] == 1
+    assert len(dlt_messages) == 1
+
+    sku_tv.refresh_from_db()
+    sku_gel.refresh_from_db()
+    assert sku_tv.sale_price == Decimal("2299.00")
+    assert sku_tv.stock_quantity == 0
+    assert sku_gel.sale_price == Decimal("2999.90")
+
+    # Prova de Invalidação Seletiva no Redis:
+    assert cache.get("catalog:sku:v1:sku-tv-50") is None
+    assert cache.get("catalog:sku:v1:sku-gel-375") is None
+    assert cache.get("catalog:sku:v1:sku-fogao-intacto") == {"price": "1499.00"}
+
+
+def test_req2_sse_endpoint_streams_real_time_order_status_transitions():
+    """
+    Valida o Requisito 2 do Projeto Prático 8:
+    - O stream SSE emite em tempo real as transições:
+      AWAITING_PIX -&gt; PAYMENT_APPROVED -&gt; IN_SEPARATION e encerra ao atingir o estado de separação.
+    """
+    order_id = "PED-2026-99"
+    transitions = ["AWAITING_PIX", "PAYMENT_APPROVED", "IN_SEPARATION"]
+
+    async def consume_sse():
+        received_frames: list[str] = []
+        step = 0
+        cache.set(f"order:status:v1:{order_id}", {"status": transitions[0], "updated_at": "t1"}, timeout=60)
+
+        async for sse_chunk in stream_order_status_events(order_id, poll_interval_sec=0.0, max_cycles=5):
+            received_frames.append(sse_chunk)
+            step += 1
+            if step &lt; len(transitions):
+                cache.set(
+                    f"order:status:v1:{order_id}",
+                    {"status": transitions[step], "updated_at": f"t{step + 1}"},
+                    timeout=60,
+                )
+        return received_frames
+
+    frames = asyncio.run(consume_sse())
+    assert len(frames) == 3
+    assert "event: order_status" in frames[0]
+    assert '"status": "AWAITING_PIX"' in frames[0]
+    assert '"status": "PAYMENT_APPROVED"' in frames[1]
+    assert '"status": "IN_SEPARATION"' in frames[2]
+
+
+@pytest.mark.django_db
+def test_req3_catalog_export_streams_csv_via_generator_and_iterator():
+    """
+    Valida o Requisito 3 do Projeto Prático 8:
+    - Transmite o catálogo via StreamingHttpResponse + QuerySet.iterator(chunk_size=2000)
+      com X-Accel-Buffering: no e memória constante O(1).
+    """
+    SkuFactory(external_id="sku-100k-1", name="Geladeira Duplex", sale_price=Decimal("2899.00"), stock_quantity=15)
+    SkuFactory(external_id="sku-100k-2", name="Smart TV 55", sale_price=Decimal("2599.90"), stock_quantity=9)
+
+    req = RequestFactory().get("/integracao/catalogo/export.csv")
+    resp = export_catalog_100k_csv_view(req)
+
+    assert resp.streaming is True
+    assert resp["X-Accel-Buffering"] == "no"
+    assert "text/csv" in resp["Content-Type"]
+
+    csv_output = "".join(
+        chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk
+        for chunk in resp.streaming_content
+    )
+    assert "sku_id,product_id,sku_name,category_name,list_price,sale_price,stock_quantity" in csv_output
+    assert "sku-100k-1" in csv_output
+    assert "2899.00" in csv_output
+    assert "sku-100k-2" in csv_output</code></pre>
+
+        <hr>
+
+        <h3>4.4 Mapa Resumido de Entregas por Módulo (Todos os 29 Sub-Módulos <code>1.1</code> a <code>8.3</code> no Monorepo <code>ecommerce-lab/</code>)</h3>
+        <table>
+            <thead>
+                <tr>
+                    <th>Módulo</th>
+                    <th>Tema Central de Engenharia</th>
+                    <th>Entrega Contínua no Monorepo <code>ecommerce-lab/</code></th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>1.1</strong></td>
+                    <td>React 18, Virtual DOM, reconciliação e <code>key</code></td>
+                    <td>Bootstrap <code>storefront/</code>, vitrine e galeria com chaves compostas estáveis</td>
+                </tr>
+                <tr>
+                    <td><strong>1.2</strong></td>
+                    <td><code>useState</code>, <code>useEffect</code>, <code>useRef</code>, <code>useMemo</code>, <code>useCallback</code></td>
+                    <td>Seletor de SKU + cancelamento de requisições de frete via <code>AbortController</code></td>
+                </tr>
+                <tr>
+                    <td><strong>1.3</strong></td>
+                    <td>Estado derivado e posse de estado (<strong>ADR 015</strong>)</td>
+                    <td>Carimbo síncrono de <code>ownerProductId</code> em frete, avaliações e galeria</td>
+                </tr>
+                <tr>
+                    <td><strong>1.4</strong></td>
+                    <td>Context API, Custom Hooks e formulários/máscaras</td>
+                    <td>Simulador de frete com máscara de CEP (<code>99999-999</code>), carrossel Swiper e Custom Hooks</td>
+                </tr>
+                <tr>
+                    <td><strong>2.1</strong></td>
+                    <td>Redux e estado normalizado (<code>byId</code> / <code>allIds</code>)</td>
+                    <td>Store normalizada de catálogo (<code>catalogRepository</code>) e favoritos (<code>myRepository.wishlist</code>)</td>
+                </tr>
+                <tr>
+                    <td><strong>2.2</strong></td>
+                    <td>Selectors e memoização (<code>createSelector</code> / Reselect)</td>
+                    <td>Camada <code>plugins/selectors/</code> (preço ativo, CEP do usuário, lojas para retirada, avaliações)</td>
+                </tr>
+                <tr>
+                    <td><strong>2.3</strong></td>
+                    <td>Generators (<code>function*</code>) e Redux-Saga</td>
+                    <td>Sagas com <code>takeLatest</code> e <code>race</code> para cálculo de frete e autenticação OTP</td>
+                </tr>
+                <tr>
+                    <td><strong>2.4</strong></td>
+                    <td>Plugins OSF, Proxy, Subscribers e <code>occ.aliases</code></td>
+                    <td>Fluxo OTP completo, cliente proxy <code>createArmazemApiRequest</code> (<code>/integracao/*</code>) e Subscriber blindado</td>
+                </tr>
+                <tr>
+                    <td><strong>3.1</strong></td>
+                    <td>SSR, hidratação e Node vs. Browser (<strong>ADRs 007/011</strong>)</td>
+                    <td>Servidor SSR em Node.js hidratando a PDP com resolução segura de HTTPS e serialização Anti-XSS</td>
+                </tr>
+                <tr>
+                    <td><strong>3.2</strong></td>
+                    <td>SEO técnico e JSON-LD no SSR (<code>especificacao.md</code>)</td>
+                    <td>Gerador puro de grafos Schema.org <code>Product</code>, <code>Offer</code>/<code>AggregateOffer</code>, <code>AggregateRating</code> e <code>BreadcrumbList</code></td>
+                </tr>
+                <tr>
+                    <td><strong>3.3</strong></td>
+                    <td>Core Web Vitals (LCP, CLS, INP) e Lazy Mount (<strong>ADRs 001–005, 014</strong>)</td>
+                    <td>Preload da imagem Hero (<code>fetchPriority="high"</code>), reserva de <code>aspect-ratio</code> e <code>LazyMountSection</code> (<code>IntersectionObserver</code>)</td>
+                </tr>
+                <tr>
+                    <td><strong>3.4</strong></td>
+                    <td>Jest e Spec-Driven Development (SDD) com <code>samples/</code></td>
+                    <td>Suíte Jest validando os 4 cenários reais congelados de catálogo em <code>specs/samples/</code></td>
+                </tr>
+                <tr>
+                    <td><strong>4.1</strong></td>
+                    <td>Python 3.12 idiomático, generators, <code>dataclass</code> e decorators</td>
+                    <td>Pacote <code>core_integracao/</code> com modelos financeiros imutáveis (<code>Decimal</code>, <code>frozen=True, slots=True</code>) e decorator de retry</td>
+                </tr>
+                <tr>
+                    <td><strong>4.2</strong></td>
+                    <td>Type Hints, Pydantic v2 e clientes HTTP resilientes</td>
+                    <td>Integrador tipado de transportadoras e ERP sanitizando <code>"0.00"</code>/vazios/nulos com <code>httpx.Client</code> (Connection Pool)</td>
+                </tr>
+                <tr>
+                    <td><strong>4.3</strong></td>
+                    <td><code>threading</code>, <code>multiprocessing</code> e <code>asyncio</code></td>
+                    <td>Cotação paralela em múltiplas transportadoras com SLA/timeout global (<code>asyncio.wait</code>) e degradação graciosa</td>
+                </tr>
+                <tr>
+                    <td><strong>4.4</strong></td>
+                    <td>Pytest, <code>Dockerfile</code> multi-stage e Docker Compose</td>
+                    <td>Testes 100% offline (<code>httpx.MockTransport</code>) + stack containerizada (App não-root, PostgreSQL 16, Redis 7.2, RabbitMQ 3.13)</td>
+                </tr>
+                <tr>
+                    <td><strong>5.1</strong></td>
+                    <td>Django 5, WSGI/ASGI, Middlewares e 12-Factor</td>
+                    <td>Projeto Django com <code>ArmazemProxyMiddleware</code> (<code>hmac.compare_digest</code>) e <code>X-Correlation-ID</code> via <code>contextvars</code></td>
+                </tr>
+                <tr>
+                    <td><strong>5.2</strong></td>
+                    <td>Django ORM avançado, Zero N+1 e <code>transaction.atomic</code></td>
+                    <td>Modelagem PostgreSQL otimizada (<code>select_related</code>, <code>annotate</code>, <code>select_for_update</code>) e uso de <code>transaction.on_commit</code></td>
+                </tr>
+                <tr>
+                    <td><strong>5.3</strong></td>
+                    <td>DRF, Serializers, Auth, Permissions e Throttling</td>
+                    <td>Endpoints <code>/integracao/frete</code>, <code>/avaliacoes/&lt;id&gt;</code> e <code>/otp/*</code> com <code>OtpStrictRateThrottle</code> (3 tentativas/min)</td>
+                </tr>
+                <tr>
+                    <td><strong>5.4</strong></td>
+                    <td>Cache com <code>django-redis</code> (<strong>ADR 016</strong>) e <code>pytest-django</code></td>
+                    <td>Cache de frete (10 min) e avaliações no Redis + validação formal <code>django_assert_num_queries</code></td>
+                </tr>
+                <tr>
+                    <td><strong>6.1</strong></td>
+                    <td>Celery 5 e trade-offs Redis vs. RabbitMQ</td>
+                    <td>Configuração do Celery, Dead-Letter Exchange (<code>armazem.dlx</code>), Workers e painel Flower no Docker Compose</td>
+                </tr>
+                <tr>
+                    <td><strong>6.2</strong></td>
+                    <td>Idempotência, retries com backoff e <code>on_commit</code></td>
+                    <td>Envio assíncrono de OTP pós-commit na fila <code>critical</code> com guarda de idempotência e fallback WhatsApp &rarr; SMS &rarr; E-mail</td>
+                </tr>
+                <tr>
+                    <td><strong>6.3</strong></td>
+                    <td>Filas por prioridade e Celery Canvas (<code>chord</code>)</td>
+                    <td>Isolamento físico das filas <code>critical</code> / <code>batch</code> e pipeline <code>chord</code> importando avaliações em paralelo e aquecendo o Redis</td>
+                </tr>
+                <tr>
+                    <td><strong>7.1</strong></td>
+                    <td>Agendamento distribuído com Celery Beat</td>
+                    <td>Serviço dedicado <code>celery-beat</code> de instância única (<code>replicas: 1</code>) separado dos workers</td>
+                </tr>
+                <tr>
+                    <td><strong>7.2</strong></td>
+                    <td><code>django-celery-beat</code>, crontabs e timezones</td>
+                    <td>Gestão dinâmica de jobs pelo Django Admin sem redeploy alinhada ao fuso <code>America/Sao_Paulo</code> (<code>UTC-3</code>)</td>
+                </tr>
+                <tr>
+                    <td><strong>7.3</strong></td>
+                    <td>Distributed Lock no Redis (<code>cache.lock</code>) e <code>expires</code></td>
+                    <td>Jobs periódicos de 10 min e diário das <code>03:00</code> protegidos contra sobreposição (<code>blocking=False</code>) e <em>Chunked Delete</em></td>
+                </tr>
+                <tr>
+                    <td><strong>8.1</strong></td>
+                    <td>Event Streaming (Apache Kafka / Redis Streams)</td>
+                    <td>Consumer em micro-lotes com deduplicação, Dead-Letter Topic, <code>bulk_update</code> e invalidação seletiva no Redis</td>
+                </tr>
+                <tr>
+                    <td><strong>8.2</strong></td>
+                    <td><code>StreamingHttpResponse</code> e Server-Sent Events (SSE)</td>
+                    <td>Exportador de 100.000 produtos via <code>iterator(chunk_size=2000)</code> em <code>O(1)</code> RAM + stream SSE de status de pedido/PIX</td>
+                </tr>
+                <tr>
+                    <td><strong>8.3</strong></td>
+                    <td>ASGI, Django Channels e WebSockets (<code>channels_redis</code>)</td>
+                    <td>Canal WebSocket bidirecional em tempo real conectado ao <code>storefront/</code> refletindo mudanças de pedido e alertas de estoque</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</section>

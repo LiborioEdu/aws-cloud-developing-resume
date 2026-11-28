@@ -48,9 +48,9 @@ MODULE_TITLES = {
     "ecommerce-modulo-3": "3. SSR, SEO (JSON-LD), CWV & Jest",
     "ecommerce-modulo-4": "4. Python Moderno, Pydantic & Pytest",
     "ecommerce-modulo-5": "5. Django, ORM, DRF & Redis Cache",
-    "ecommerce-modulo-6": "6. Processamento Assíncrono com Celery",
-    "ecommerce-modulo-7": "7. Agendamento e Tarefas Periódicas (Schedule / Celery Beat)",
-    "ecommerce-modulo-8": "8. Streaming de Dados e Eventos em Tempo Real",
+    "ecommerce-modulo-6": "6. Celery, Filas, Canvas & Flower",
+    "ecommerce-modulo-7": "7. Schedule: Celery Beat & Redis Lock",
+    "ecommerce-modulo-8": "8. Streaming: Kafka, SSE & Channels",
 }
 
 
