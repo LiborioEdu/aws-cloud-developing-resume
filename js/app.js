@@ -48,7 +48,10 @@
                 defaultModule: 'react-modulo-1',
                 modules: [
                     'react-modulo-1',
-                    'react-modulo-2'
+                    'react-modulo-2',
+                    'react-modulo-3',
+                    'react-modulo-4',
+                    'react-modulo-5'
                 ]
             },
             ecommerce: {

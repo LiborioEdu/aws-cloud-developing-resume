@@ -1,0 +1,787 @@
+<span class="anchor" id="react-modulo-4"></span>
+<section data-module-id="react-modulo-4">
+    <h1>4. Estilização no React — CSS Global, Inline, Classes Dinâmicas e CSS Modules</h1>
+
+    <span class="anchor-h2" id="react4-css-global"></span>
+    <h2>1. CSS Global no React e Escopo da SPA (Aulas 55 e 56)</h2>
+
+    <h4>No desenvolvimento web tradicional (sites multipáginas em HTML clássico), cada página <code>.html</code> costumava carregar sua própria folha de estilo <code>&lt;link rel="stylesheet"&gt;</code>. Quando o usuário navegava de <code>home.html</code> para <code>contato.html</code>, o navegador descartava o documento inteiro e carregava apenas o CSS da nova página.</h4>
+
+    <h4>Em uma <strong>Single Page Application (SPA)</strong> construída com <strong>React e Vite</strong>, a arquitetura é completamente diferente: <strong>toda a aplicação vive dentro de um único documento HTML (<code>index.html</code>)</strong>. Compreender o impacto desse documento único sobre a cascata do CSS é o primeiro passo para dominar a estilização profissional no React.</h4>
+
+    <h3>1.1 O Papel do Arquivo <code>src/index.css</code> e Como o Vite Processa o CSS Global</h3>
+    <h4>Quando inicializamos um projeto React com Vite, o arquivo <code>src/main.jsx</code> (motor de arranque da aplicação) traz na sua quarta linha a importação direta da folha de estilos global:</h4>
+
+    <pre><code class="language-jsx">// src/main.jsx
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App.jsx';
+import './index.css'; // &lt;-- Importação do CSS Global da aplicação</code></pre>
+
+    <h4><strong>O que acontece nos bastidores quando você faz <code>import './index.css'</code> dentro de um arquivo JavaScript?</strong></h4>
+    <ol>
+        <li><strong>Em Ambiente de Desenvolvimento (<code>npm run dev</code>):</strong> O servidor do Vite lê o arquivo <code>src/index.css</code>, processa as regras e injeta dinamicamente uma tag <code>&lt;style type="text/css" data-vite-dev-id=".../src/index.css"&gt;</code> dentro do <code>&lt;head&gt;</code> do <code>index.html</code> no navegador. Graças ao <em>Hot Module Replacement (HMR)</em>, qualquer cor ou espaçamento que você alterar no <code>index.css</code> atualiza instantaneamente na tela sem recarregar a página e sem perder o estado (<code>useState</code>) dos componentes!</li>
+        <li><strong>Em Ambiente de Produção (<code>npm run build</code>):</strong> O empacotador Rollup do Vite extrai todas as folhas de estilo importadas no projeto, unifica, minifica (removendo espaços e comentários) e gera um arquivo estático otimizado com hash de cache (<code>dist/assets/index-d4e8f9a1.css</code>), injetando automaticamente a tag <code>&lt;link rel="stylesheet"&gt;</code> no <code>index.html</code> final.</li>
+    </ol>
+
+    <h3>1.2 O Que Deve (e o Que NÃO Deve) Ficar no CSS Global (<code>index.css</code>)</h3>
+    <h4>Como todas as regras escritas em <code>src/index.css</code> afetam <strong>100% dos componentes de todas as telas da aplicação</strong>, devemos seguir uma disciplina arquitetural clara:</h4>
+    <ul>
+        <li><strong>✅ O que DEVE ficar no <code>src/index.css</code> (Regras Universais):</strong>
+            <ol>
+                <li><strong>CSS Reset / Normalize:</strong> Zeramento de <code>margin: 0</code>, <code>padding: 0</code> e padronização de <code>box-sizing: border-box</code> em todos os elementos (<code>*</code>);</li>
+                <li><strong>Design Tokens e Variáveis CSS Globais (<code>:root</code>):</strong> Paleta de cores oficial da marca, famílias tipográficas, raios de borda e sombras padronizadas;</li>
+                <li><strong>Estilização de Elementos Base do Documento:</strong> Regras para <code>html</code>, <code>body</code> (<code>font-family</code>, <code>background-color</code>, <code>color</code>), comportamento de rolagem (<code>scroll-behavior: smooth</code>) e tipografia padrão de títulos (<code>h1</code>, <code>h2</code>) ou links (<code>a</code>).</li>
+            </ol>
+        </li>
+        <li><strong>❌ O que NÃO deve ficar no <code>src/index.css</code>:</strong>
+            <ul>
+                <li>Estilos de componentes específicos (como <code>.card-produto</code>, <code>.botao-checkout</code> ou <code>.barra-lateral</code>), pois concentrar o CSS de dezenas de componentes em um único arquivo global cria um código monolítico difícil de manter e sujeito a colisões de nomes.</li>
+            </ul>
+        </li>
+    </ul>
+
+    <h3>1.3 Exemplo Prático Comentado: <code>src/index.css</code> Profissional (Aula 56)</h3>
+    <pre><code>/* Arquivo: src/index.css (Aula 56 — Configuração de CSS Global no React) */
+
+/* 1. Reset universal: garante que padding e border não aumentem a largura real das caixas */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* 2. Design Tokens globais (Variáveis CSS acessíveis por qualquer componente da árvore) */
+:root {
+  --bg-body: #f8fafc;
+  --text-main: #1e293b;
+  --brand-primary: #f59e0b;
+  --surface-dark: #0f172a;
+}
+
+/* 3. Estilos base da aplicação inteira */
+body {
+  font-family: Helvetica, Arial, sans-serif;
+  background-color: var(--bg-body);
+  color: var(--text-main);
+  line-height: 1.6;
+  padding-bottom: 500px;
+}
+
+h1 {
+  color: #333333;
+  margin-bottom: 16px;
+}</code></pre>
+
+    <h3>1.4 Tabela Comparativa: <code>index.css</code> vs. <code>App.css</code> vs. <code>*.module.css</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Arquivo de Estilo</th>
+                <th>Onde é Importado?</th>
+                <th>Alcance (Escopo) das Regras</th>
+                <th>Responsabilidade Arquitetural</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>src/index.css</code></strong></td>
+                <td><code>src/main.jsx</code> (Raiz da SPA)</td>
+                <td><strong>Global</strong> (toda a aplicação)</td>
+                <td>Reset CSS (<code>*</code>), variáveis <code>:root</code>, <code>body</code> e tipografia base do sistema</td>
+            </tr>
+            <tr>
+                <td><strong><code>src/App.css</code></strong></td>
+                <td><code>src/App.jsx</code></td>
+                <td><strong>Global</strong> (toda a aplicação!)</td>
+                <td>Layout estrutural do container principal do componente <code>App</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>Componente.css</code></strong></td>
+                <td><code>src/components/Componente.jsx</code></td>
+                <td><strong>Global</strong> (vaza para outros componentes se não prefixado!)</td>
+                <td>Estilização tradicional por classes BEM (<code>.meu-comp__item</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>Componente.module.css</code></strong></td>
+                <td><code>src/components/Componente.jsx</code></td>
+                <td><strong>100% Local e Isolado</strong> (via hash automático)</td>
+                <td><strong>Padrão Ouro:</strong> Estilização encapsulada e exclusiva do componente</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react4-css-componentes"></span>
+    <h2>2. CSS de Componentes e o Problema do Vazamento de Seletores (Aula 57)</h2>
+
+    <h4>À medida que dividimos nossa interface em múltiplos componentes dentro de <code>src/components/</code>, o passo natural é criar um arquivo CSS dedicado para cada componente — por exemplo, criar <code>MyComponent.css</code> ao lado de <code>MyComponent.jsx</code>. No entanto, é exatamente aqui que ocorre um dos <strong>bugs visuais mais frequentes</strong> para quem está aprendendo React.</h4>
+
+    <h3>2.1 O Mito do Isolamento Automático em Arquivos <code>.css</code> Comuns</h3>
+    <h4>Muitos desenvolvedores acreditam que, ao escrever <code>import './MyComponent.css'</code> <strong>apenas</strong> dentro do arquivo <code>MyComponent.jsx</code>, o React restringirá aquelas regras CSS somente às tags de <code>MyComponent</code>. <strong>Isso não acontece!</strong></h4>
+
+    <h4><strong>Por que o CSS de um componente "vaza" para os outros?</strong></h4>
+    <ol>
+        <li>Quando o Vite processa <code>import './MyComponent.css'</code>, ele <strong>não sabe</strong> de qual componente aquele <code>import</code> veio na hora de montar o HTML; ele simplesmente pega o conteúdo de <code>MyComponent.css</code> e o adiciona em uma tag <code>&lt;style&gt;</code> global no <code>&lt;head&gt;</code> do <code>index.html</code>.</li>
+        <li>Se dentro de <code>MyComponent.css</code> você escrever uma regra genérica de seletor de tag, como:
+            <pre><code>p {
+  color: green;
+  background-color: #000;
+}</code></pre>
+            O navegador aplicará texto verde e fundo preto em <strong>TODOS os elementos <code>&lt;p&gt;</code> da página inteira</strong> — inclusive nos parágrafos que estão lá no <code>App.jsx</code>, no <code>Header.jsx</code> ou no <code>Footer.jsx</code>!
+        </li>
+    </ol>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha de Produção (Vazamento de Regra CSS):</strong> Em arquivos <code>.css</code> padrão (que não possuem a extensão <code>.module.css</code>), <strong>nunca estilize tags HTML puras</strong> (como <code>p { ... }</code>, <code>h2 { ... }</code>, <code>button { ... }</code>, <code>ul { ... }</code>) nem use nomes de classes genéricos demais (como <code>.titulo</code> ou <code>.container</code>). Qualquer regra escrita ali será injetada no escopo global da SPA e sobrescreverá os estilos de outros componentes!</p>
+    </div>
+
+    <h3>2.2 Como Evitar o Vazamento em Arquivos <code>.css</code> Tradicionais</h3>
+    <h4>Quando você utiliza arquivos <code>.css</code> convencionais para um componente, a solução é aplicar <strong>classes específicas prefixadas com o nome do componente</strong> (seguindo a filosofia da metodologia <strong>BEM — Block Element Modifier</strong>):</h4>
+    <ul>
+        <li>Em vez de estilizar <code>p</code>, crie uma classe descritiva como <code>.my-comp-paragraph</code> e aplique-a via <code>className="my-comp-paragraph"</code>.</li>
+    </ul>
+
+    <h3>2.3 Código Prático Comentado: Demonstrando o Vazamento e a Correção (<code>MyComponent.css</code> e <code>MyComponent.jsx</code>)</h3>
+    <pre><code>/* Arquivo: src/components/MyComponent.css (Aula 57) */
+
+/* ❌ PERIGOSO: Seletor de tag puro!
+   Esta regra NÃO fica presa ao MyComponent; ela vaza e pinta TODOS os &lt;p&gt; do App.jsx! */
+p {
+  color: green;
+  background-color: #000000;
+}
+
+/* ✅ SEGURO: Seletor de classe específico e prefixado para o componente.
+   Só afeta os elementos que declararem explicitamente className="my-comp-paragraph" */
+.my-comp-paragraph {
+  color: #000000;
+  background-color: gold;
+  padding: 12px;
+  border-radius: 6px;
+  font-weight: bold;
+}</code></pre>
+
+    <pre><code class="language-jsx">// Arquivo: src/components/MyComponent.jsx (Aula 57)
+import './MyComponent.css';
+
+function MyComponent() {
+  return (
+    &lt;div className="my-component-box"&gt;
+      &lt;h2&gt;CSS de Componente (Aula 57)&lt;/h2&gt;
+      &lt;p&gt;Este é o parágrafo do componente (recebeu a regra p global).&lt;/p&gt;
+      &lt;p className="my-comp-paragraph"&gt;
+        Este também é do componente, mas estilizado com segurança via className="my-comp-paragraph"!
+      &lt;/p&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default MyComponent;
+
+// Lá no App.jsx:
+// Se houver um &lt;p&gt;Este parágrafo é do App.jsx&lt;/p&gt; sem classe,
+// ele também ficará verde com fundo preto por culpa da regra `p` de MyComponent.css!</code></pre>
+
+    <h3>2.4 Tabela Comparativa: Seletores em Arquivos <code>.css</code> de Componentes</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Tipo de Seletor em <code>MyComponent.css</code></th>
+                <th>Exemplo de Código</th>
+                <th>Risco de Conflito / Vazamento</th>
+                <th>Recomendação</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Seletor de Tag Pura</strong></td>
+                <td><code>p { color: green; }</code></td>
+                <td><strong>100% de Vazamento:</strong> Afeta todas as tags <code>&lt;p&gt;</code> de toda a SPA</td>
+                <td><strong>Proibido</strong> em CSS de componente (usar apenas em <code>index.css</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Classe Genérica Curta</strong></td>
+                <td><code>.title { font-size: 20px; }</code></td>
+                <td><strong>Alto Risco:</strong> Colide facilmente se outro componente também criar <code>.title</code></td>
+                <td><strong>Evitar</strong> em projetos com mais de 2 ou 3 componentes</td>
+            </tr>
+            <tr>
+                <td><strong>Classe Prefixada (Padrão BEM)</strong></td>
+                <td><code>.my-comp__paragraph { ... }</code></td>
+                <td><strong>Baixo Risco:</strong> O prefixo manual reduz a chance de colisão</td>
+                <td><strong>Boa prática</strong> quando não se utiliza CSS Modules</td>
+            </tr>
+            <tr>
+                <td><strong>CSS Modules (<code>.module.css</code>)</strong></td>
+                <td><code>.paragraph { ... }</code> &rarr; <code>styles.paragraph</code></td>
+                <td><strong>Zero Risco (0%):</strong> O Vite adiciona um hash único automaticamente</td>
+                <td><strong>Padrão Ouro</strong> (estudaremos na Seção 5 deste módulo!)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react4-css-inline"></span>
+    <h2>3. CSS Inline Estático e CSS Inline Dinâmico (Aulas 58 e 59)</h2>
+
+    <h4>O React permite aplicar estilos diretamente em um elemento JSX através do atributo <code>style</code>, dispensando arquivos <code>.css</code> externos. No entanto, a sintaxe do <code>style</code> no JSX possui diferenças importantes em relação ao atributo <code>style="..."</code> do HTML tradicional, além de abrir portas para a <strong>estilização dinâmica baseada no estado (<code>useState</code>)</strong>.</h4>
+
+    <h3>3.1 CSS Inline Estático: Por Que Usamos Chaves Duplas <code>style={{ ... }}</code> e <code>camelCase</code>? (Aula 58)</h3>
+    <h4>No HTML5 tradicional, o atributo <code>style</code> recebe uma string comum separada por ponto-e-vírgula:</h4>
+    <pre><code>&lt;!-- HTML tradicional (NÃO funciona no JSX do React!) --&gt;
+&lt;p style="color: blue; padding: 25px; border-top: 2px solid red;"&gt;Texto&lt;/p&gt;</code></pre>
+
+    <h4>No <strong>JSX do React</strong>, passar uma string para <code>style="..."</code> lança um erro imediato de execução (<code>The 'style' prop expects a mapping from style properties to values, not a string</code>). No React, o atributo <code>style</code> exige um <strong>Objeto JavaScript</strong>:</h4>
+    <pre><code class="language-jsx">// React JSX (Correto): Objeto JavaScript dentro de uma Template Expression
+&lt;p style={{ color: 'blue', padding: '25px', borderTop: '2px solid red' }}&gt;
+  Este elemento foi estilizado de forma inline!
+&lt;/p&gt;</code></pre>
+
+    <h4><strong>Entendendo as 3 Regras Sintáticas do <code>style={{ ... }}</code>:</strong></h4>
+    <ol>
+        <li><strong>Por que são duas chaves <code>{{ }}</code>?</strong> Não existe nenhuma sintaxe especial de "chaves duplas" no React! A <strong>chave de fora <code>{ ... }</code></strong> é a <em>Template Expression</em> do JSX (que abre a janela para o JavaScript), e a <strong>chave de dentro <code>{ ... }</code></strong> é a declaração de um <strong>objeto literal JavaScript</strong> (<code>{ propriedade: valor }</code>).</li>
+        <li><strong>Propriedades compostas em <code>camelCase</code>:</strong> Em objetos JavaScript, o hífen (<code>-</code>) não é válido no nome de uma propriedade sem aspas (seria interpretado como subtração). Por isso, toda propriedade CSS separada por hífen muda para <strong>camelCase</strong>:
+            <ul>
+                <li><code>border-top</code> &rarr; <strong><code>borderTop</code></strong></li>
+                <li><code>background-color</code> &rarr; <strong><code>backgroundColor</code></strong></li>
+                <li><code>font-size</code> &rarr; <strong><code>fontSize</code></strong></li>
+                <li><code>margin-bottom</code> &rarr; <strong><code>marginBottom</code></strong></li>
+            </ul>
+        </li>
+        <li><strong>Valores como Strings (ou Números para Pixels):</strong> Os valores devem ser escritos como strings entre aspas (<code>'blue'</code>, <code>'2px solid red'</code>) e separados por <strong>vírgula <code>,</code></strong> (e não ponto-e-vírgula <code>;</code>). Se você passar um número puro para medidas (<code>padding: 25</code>), o React converte automaticamente para pixels (<code>"25px"</code>).</li>
+    </ol>
+
+    <h3>3.2 CSS Inline Dinâmico com Operador Ternário (Aula 59)</h3>
+    <h4>Onde o CSS Inline realmente mostra sua utilidade no React é quando precisamos alterar propriedades visuais <strong>em tempo real com base em uma variável de estado (<code>useState</code>) ou prop</strong>.</h4>
+    <h4>Como o atributo <code>style={ ... }</code> aceita qualquer expressão JavaScript que retorne um objeto (ou <code>null</code>), podemos colocar um <strong>Operador Ternário (<code>condicao ? objetoVerdadeiro : objetoFalso</code>)</strong> diretamente dentro dele:</h4>
+    <pre><code class="language-jsx">// Arquivo: src/components/CssInlineDinamico.jsx (Aulas 58 e 59)
+import { useState } from 'react';
+
+function CssInlineDinamico() {
+  const [n, setN] = useState(15);
+  const [name, setName] = useState('Matheus');
+
+  return (
+    &lt;div className="inline-demo"&gt;
+      {/* AULA 58: CSS Inline Estático (Objeto fixo em camelCase) */}
+      &lt;p
+        style={{
+          color: 'blue',
+          padding: '25px',
+          borderTop: '2px solid red',
+          backgroundColor: '#eff6ff',
+        }}
+      &gt;
+        Este elemento foi estilizado de forma inline estática (Aula 58)!
+      &lt;/p&gt;
+
+      &lt;hr /&gt;
+
+      {/* AULA 59 — Exemplo 1: CSS Inline Dinâmico alternando entre dois objetos de estilo */}
+      &lt;h2 style={n &lt; 10 ? { color: 'purple' } : { color: 'pink' }}&gt;
+        CSS dinâmico baseado em valor numérico (n = {n})
+      &lt;/h2&gt;
+      &lt;button onClick={() =&gt; setN((prev) =&gt; (prev &lt; 10 ? 15 : 8))}&gt;
+        Alternar valor de n (Atual: {n})
+      &lt;/button&gt;
+
+      {/* AULA 59 — Exemplo 2: Aplicando estilo quando verdadeiro ou removendo com null quando falso */}
+      &lt;h2
+        style={
+          name === 'Matheus'
+            ? { color: 'green', backgroundColor: '#000', padding: '12px' }
+            : null
+        }
+      &gt;
+        Teste de estilo condicional por nome: {name}
+      &lt;/h2&gt;
+      &lt;button onClick={() =&gt; setName((prev) =&gt; (prev === 'Matheus' ? 'Pedro' : 'Matheus'))}&gt;
+        Trocar nome entre Matheus e Pedro
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default CssInlineDinamico;</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>💡 Quando usar CSS Inline vs. Quando Evitar?</strong></p>
+        <ul>
+            <li><strong>Quando EVITAR:</strong> Para estilização geral de layout. O CSS Inline deixa o JSX poluído, possui altíssima especificidade (dificultando sobrescritas) e <strong>não suporta pseudo-classes</strong> (como <code>:hover</code>, <code>:focus</code>), <strong>pseudo-elementos</strong> (<code>::before</code>, <code>::after</code>) nem <strong>Media Queries</strong> de responsividade (<code>@media</code>).</li>
+            <li><strong>Quando USAR:</strong> Exclusivamente para <strong>valores dinâmicos calculados continuamente em JavaScript</strong>, como a largura percentual de uma barra de progresso (<code>style={{ width: `${progresso}%` }}</code>), coordenadas X/Y de arraste do mouse ou uma cor hexadecimal vinda diretamente do banco de dados.</li>
+        </ul>
+    </div>
+
+    <h3>3.3 Tabela de Conversão: Propriedades CSS Tradicionais vs. Objeto <code>style</code> no React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Propriedade no arquivo <code>.css</code></th>
+                <th>Chave no Objeto <code>style={{ ... }}</code> do JSX</th>
+                <th>Exemplo de Valor Válido no JSX</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><code>background-color</code></td>
+                <td><strong><code>backgroundColor</code></strong></td>
+                <td><code>'#000000'</code> ou <code>'gold'</code></td>
+            </tr>
+            <tr>
+                <td><code>border-top</code></td>
+                <td><strong><code>borderTop</code></strong></td>
+                <td><code>'2px solid red'</code></td>
+            </tr>
+            <tr>
+                <td><code>font-size</code></td>
+                <td><strong><code>fontSize</code></strong></td>
+                <td><code>'1.5rem'</code> ou <code>24</code> <em>(vira <code>'24px'</code>)</em></td>
+            </tr>
+            <tr>
+                <td><code>margin-bottom</code></td>
+                <td><strong><code>marginBottom</code></strong></td>
+                <td><code>'16px'</code> ou <code>16</code></td>
+            </tr>
+            <tr>
+                <td><code>text-align</code></td>
+                <td><strong><code>textAlign</code></strong></td>
+                <td><code>'center'</code></td>
+            </tr>
+            <tr>
+                <td><code>border-radius</code></td>
+                <td><strong><code>borderRadius</code></strong></td>
+                <td><code>'8px'</code> ou <code>8</code></td>
+            </tr>
+            <tr>
+                <td><code>z-index</code></td>
+                <td><strong><code>zIndex</code></strong></td>
+                <td><code>100</code> <em>(número sem unidade)</em></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react4-classes-dinamicas"></span>
+    <h2>4. Classes Dinâmicas no JSX com <code>className</code> (Aula 60)</h2>
+
+    <h4>Na seção anterior, vimos que o CSS Inline não suporta <code>:hover</code>, <code>@media</code> e deixa o JSX verboso se tivermos que alternar 10 propriedades CSS ao mesmo tempo.</h4>
+
+    <h4>A maneira mais limpa, performática e recomendada pela documentação oficial do React para alterar o visual de um elemento de acordo com um estado booleano ou condição é utilizar <strong>Classes Dinâmicas no atributo <code>className</code></strong>.</h4>
+
+    <h3>4.1 Como Funciona a Classe Dinâmica com Operador Ternário?</h3>
+    <h4>A estratégia divide o trabalho de forma organizada:</h4>
+    <ol>
+        <li><strong>No arquivo CSS (<code>.css</code>):</strong> Você escreve todas as propriedades visuais completas dentro de classes bem definidas (ex: <code>.red-title</code> para o estado de destaque/erro e <code>.title</code> para o estado normal).</li>
+        <li><strong>No JSX do Componente:</strong> Em vez de passar uma string fixa <code>className="title"</code>, você abre chaves <strong><code>className={ ... }</code></strong> e usa um <strong>operador ternário</strong> que escolhe qual nome de classe será entregue ao HTML!</li>
+    </ol>
+
+    <h3>4.2 Código Prático Comentado: Alternando Classes CSS em Tempo Real (Aula 60)</h3>
+    <pre><code>/* Arquivo: src/App.css (Aula 60 — Definição das classes de estado visual) */
+.red-title {
+  background-color: #000000;
+  color: #ef4444;
+  padding: 15px;
+  border: 5px solid #ef4444;
+  border-radius: 6px;
+}
+
+.title {
+  background-color: #000000;
+  color: #ffffff;
+  padding: 15px;
+  border: 5px solid transparent;
+  border-radius: 6px;
+}</code></pre>
+
+    <pre><code class="language-jsx">// Arquivo: src/components/ClassesDinamicas.jsx (Aula 60)
+import { useState } from 'react';
+import '../App.css';
+
+function ClassesDinamicas() {
+  // Estado booleano que controla qual classe CSS estará ativa
+  const [redTitle, setRedTitle] = useState(true);
+
+  return (
+    &lt;div&gt;
+      {/* 1. Operador Ternário direto dentro do className={...} */}
+      {/* Se redTitle for true, renderiza class="red-title"; se false, renderiza class="title" */}
+      &lt;h2 className={redTitle ? 'red-title' : 'title'}&gt;
+        Este título possui classe dinâmica ({redTitle ? '.red-title ativa' : '.title ativa'})!
+      &lt;/h2&gt;
+
+      {/* 2. Padrão de Produção com Template String (` `):
+          Mantém uma classe base fixa ("btn-padrao") e concatena uma classe extra condicional */}
+      &lt;button
+        className={`btn-padrao ${redTitle ? 'btn-ativo' : 'btn-inativo'}`}
+        onClick={() =&gt; setRedTitle((prev) =&gt; !prev)}
+      &gt;
+        Alternar Classe do Título
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ClassesDinamicas;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Comum ao Concatenar Classes com <code>&amp;&amp;</code> dentro de Template Strings:</strong></p>
+        <p>Ao combinar uma classe fixa com uma classe opcional usando crases (<em>Template Literals</em>), cuidado ao usar o operador <code>&amp;&amp;</code>:</p>
+        <pre><code>{/* ❌ ERRADO: Quando isAtivo for false, a expressão gera class="card false" no HTML! */}
+&lt;div className={`card ${isAtivo &amp;&amp; 'card-destaque'}`}&gt;
+
+{/* ✅ CORRETO: Use sempre o operador ternário retornando string vazia '' no caso falso */}
+&lt;div className={`card ${isAtivo ? 'card-destaque' : ''}`}&gt;</code></pre>
+    </div>
+
+    <h3>4.3 Tabela Comparativa: CSS Inline Dinâmico vs. Classe Dinâmica (<code>className</code>)</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério</th>
+                <th>CSS Inline Dinâmico (<code>style={cond ? {...} : {...}}</code>)</th>
+                <th>Classe Dinâmica (<code>className={cond ? 'a' : 'b'}</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Organização do Código</strong></td>
+                <td>Mistura regras visuais longas no meio da lógica JSX</td>
+                <td>Mantém o JSX limpo e os estilos organizados no arquivo CSS</td>
+            </tr>
+            <tr>
+                <td><strong>Suporte a <code>:hover</code>, <code>:focus</code> e <code>@media</code></strong></td>
+                <td><strong>Não suporta</strong></td>
+                <td><strong>Suporte total</strong> no arquivo CSS</td>
+            </tr>
+            <tr>
+                <td><strong>Performance de Re-renderização</strong></td>
+                <td>Cria novos objetos de estilo na memória a cada render</td>
+                <td>Troca apenas uma string leve de nome de classe no DOM</td>
+            </tr>
+            <tr>
+                <td><strong>Quando Escolher?</strong></td>
+                <td>Valores numéricos variáveis (ex: <code>width: '73%'</code>, <code>top: `${y}px`</code>)</td>
+                <td><strong>Todos os estados visuais discretos</strong> (ativo/inativo, erro/sucesso, tema)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react4-css-modules"></span>
+    <h2>5. CSS Modules: Escopo Local Isolado por Hash (Aula 61)</h2>
+
+    <h4>Chegamos à ferramenta mais importante deste módulo e ao <strong>padrão oficial adotado pela indústria</strong> para estilizar componentes React sem sofrer com o vazamento de seletores que vimos na Aula 57: o <strong>CSS Modules</strong>.</h4>
+
+    <h3>5.1 O que é o CSS Modules e Como Ele Resolve o Vazamento de CSS?</h3>
+    <h4>O <strong>CSS Modules</strong> (suportado nativamente pelo Vite e por todos os bundlers modernos sem precisar instalar pacotes extras) permite que você escreva arquivos CSS normais, mas com <strong>escopo 100% restrito ao componente que o importou</strong>.</h4>
+
+    <h4><strong>Como funciona a mágica nos bastidores?</strong></h4>
+    <ol>
+        <li><strong>A Convenção de Nome <code>.module.css</code>:</strong> Você nomeia o arquivo de estilo com o sufixo obrigatório <strong><code>.module.css</code></strong> — por exemplo, <code>Title.module.css</code> para o componente <code>Title.jsx</code>.</li>
+        <li><strong>A Importação como Objeto JavaScript (<code>styles</code>):</strong> Em vez de fazer um import anônimo (<code>import './Title.css'</code>), você importa o arquivo como um objeto (convencionalmente chamado de <strong><code>styles</code></strong>):
+            <pre><code class="language-jsx">import styles from './Title.module.css';</code></pre>
+        </li>
+        <li><strong>Geração Automática de Hash Único pelo Compilador:</strong>
+            <ul>
+                <li>Você escreve no seu arquivo <code>Title.module.css</code> um nome de classe simples e curto:
+                    <pre><code>.my_title {
+  color: orange;
+  background-color: #000;
+  padding: 10px;
+}</code></pre>
+                </li>
+                <li>Durante a compilação, o Vite renomeia essa classe adicionando o nome do componente e um <strong>hash criptográfico único</strong> (ex: <code>._my_title_1xh8a_1</code>) e entrega para a variável <code>styles</code> um dicionário de mapeamento:
+                    <pre><code>// O que existe dentro do objeto `styles`:
+{ my_title: "_my_title_1xh8a_1" }</code></pre>
+                </li>
+                <li>Assim, se você tiver <strong>10 componentes diferentes</strong> no seu projeto e todos os 10 tiverem uma classe chamada <code>.title</code> ou <code>.card</code> dentro de seus respectivos arquivos <code>.module.css</code>, cada um receberá um hash diferente no navegador (<code>._card_a1b2c_1</code>, <code>._card_x9y8z_1</code>). <strong>É matematicamente impossível uma classe colidir ou vazar para outro componente!</strong></li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>5.2 Por Que Usar <code>snake_case</code> (<code>.my_title</code>) ou <code>camelCase</code> (<code>.myTitle</code>) no CSS Modules?</h3>
+    <h4>Como acessamos as classes como propriedades do objeto JavaScript <code>styles</code> (usando a notação de ponto <code>styles.nomeDaClasse</code>), existe um detalhe sintático importante sobre o hífen (<code>-</code>):</h4>
+    <ul>
+        <li>Se você criar uma classe com hífen no CSS Module (<code>.my-title</code>) e tentar escrever <code>className={styles.my-title}</code> no JSX, o JavaScript interpretará o hífen como o <strong>operador matemático de subtração</strong> (<code>styles.my</code> <strong>menos</strong> a variável <code>title</code>), gerando o erro <code>ReferenceError: title is not defined</code>!</li>
+        <li>Embora seja possível acessar classes com hífen usando colchetes (<code>className={styles['my-title']}</code>), a convenção profissional para CSS Modules é nomear as classes usando <strong>underscore (<code>snake_case</code>: <code>.my_title</code>)</strong> ou <strong><code>camelCase</code> (<code>.myTitle</code>)</strong>, permitindo o acesso direto e elegante <code>className={styles.my_title}</code>.</li>
+    </ul>
+
+    <h3>5.3 Código Prático Comentado: Implementando CSS Modules (<code>Title.module.css</code> e <code>Title.jsx</code>)</h3>
+    <pre><code>/* Arquivo: src/components/Title.module.css (Aula 61) */
+/* Repare no uso de underscore (my_title) para acesso direto via styles.my_title */
+.my_title {
+  color: orange;
+  background-color: #000000;
+  padding: 12px 16px;
+  border-radius: 6px;
+  border-left: 6px solid orange;
+}</code></pre>
+
+    <pre><code class="language-jsx">// Arquivo: src/components/Title.jsx (Aula 61)
+// Importamos o arquivo .module.css atribuindo ao objeto `styles`
+import styles from './Title.module.css';
+
+function Title() {
+  return (
+    &lt;div&gt;
+      {/* No DOM real do navegador, isso virará: &lt;h1 class="_my_title_1xh8a_1"&gt;...&lt;/h1&gt; */}
+      &lt;h1 className={styles.my_title}&gt;
+        Meu título blindado com CSS Modules!
+      &lt;/h1&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Title;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Atenção: Seletores de Tag Pura dentro de um <code>.module.css</code> Ainda Vazam!</strong></p>
+        <p>O CSS Modules aplica o hash único de isolamento <strong>apenas em seletores de classe (<code>.minha_classe</code>) e IDs</strong>. Se dentro de um arquivo <code>Title.module.css</code> você escrever uma regra de tag solta como <code>h1 { color: orange; }</code> sem classe, o compilador não tem como atrelar um hash de classe à tag <code>h1</code> e a regra continuará sendo global! Portanto, dentro de um arquivo <code>.module.css</code>, <strong>utilize sempre seletores baseados em classes (<code>.my_title</code>)</strong>.</p>
+    </div>
+
+    <h3>5.4 Tabela Comparativa Geral: As 5 Formas de Estilizar no React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Método de Estilização</th>
+                <th>Sintaxe de Import / Uso</th>
+                <th>Escopo do Estilo</th>
+                <th>Suporta <code>:hover</code> e <code>@media</code>?</th>
+                <th>Veredito e Caso de Uso</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>1. CSS Global (<code>index.css</code>)</strong></td>
+                <td><code>import './index.css'</code></td>
+                <td><strong>Global</strong> (toda a SPA)</td>
+                <td>✅ Sim</td>
+                <td>Obrigatório para Reset, variáveis <code>:root</code> e estilos de <code>body</code></td>
+            </tr>
+            <tr>
+                <td><strong>2. CSS de Componente (<code>.css</code>)</strong></td>
+                <td><code>import './Comp.css'</code></td>
+                <td><strong>Global</strong> (vaza se não prefixar)</td>
+                <td>✅ Sim</td>
+                <td>Exige disciplina manual de nomenclatura (BEM)</td>
+            </tr>
+            <tr>
+                <td><strong>3. CSS Inline Estático</strong></td>
+                <td><code>style={{ color: 'blue' }}</code></td>
+                <td><strong>Local</strong> (apenas a tag)</td>
+                <td>❌ Não</td>
+                <td>Evitar para layout geral</td>
+            </tr>
+            <tr>
+                <td><strong>4. CSS Inline Dinâmico</strong></td>
+                <td><code>style={n &lt; 10 ? {...} : null}</code></td>
+                <td><strong>Local</strong> (apenas a tag)</td>
+                <td>❌ Não</td>
+                <td>Ideal para medidas/cores calculadas dinamicamente em JS</td>
+            </tr>
+            <tr>
+                <td><strong>5. CSS Modules (<code>.module.css</code>)</strong></td>
+                <td><code>import styles from './C.module.css'</code></td>
+                <td><strong>100% Local Isolado por Hash</strong></td>
+                <td>✅ Sim</td>
+                <td><strong>Padrão Ouro para estilizar todos os componentes React</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="react4-lab"></span>
+        <h2>6. Prática Guiada &amp; Desafio (Tarefa 5: Vitrine de Carros com CSS Modules)</h2>
+
+        <h4>Para fechar o <strong>Módulo 4 (Seção 4 — Aula 62)</strong>, vamos construir passo a passo o desafio prático oficial <strong>Tarefa 5 (<code>challengecss</code>)</strong>, unindo a configuração de <strong>CSS Global (<code>index.css</code>)</strong>, a renderização de listas de componentes (<code>.map()</code>) e o isolamento visual com <strong>CSS Modules (<code>Car.module.css</code>)</strong>.</h4>
+
+        <h3>6.1 Enunciado Oficial da Tarefa 5 (<code>challengecss</code>)</h3>
+        <ol>
+            <li>Crie um novo projeto React chamado <strong><code>challengecss</code></strong>;</li>
+            <li>No arquivo de <strong>CSS Global (<code>index.css</code>)</strong>, zere as margens/paddings padrão, defina uma família de fonte global para todo o projeto (ex: <code>Helvetica</code> ou <code>Verdana</code>) e estilize o título principal da página;</li>
+            <li>No <strong><code>App.jsx</code></strong>, crie um array com pelo menos <strong>3 carros</strong> (contendo propriedades como <code>id</code>, <code>name</code>, <code>brand</code>, <code>km</code>, <code>color</code>) e exiba todos eles na tela utilizando um loop <code>.map()</code>;</li>
+            <li>Crie um componente dedicado chamado <strong><code>Car.jsx</code></strong> para exibir os detalhes de cada veículo;</li>
+            <li>Estilize o componente <strong><code>Car.jsx</code> obrigatoriamente com CSS Modules (<code>Car.module.css</code>)</strong>, criando cards elegantes e isolados para cada carro da vitrine.</li>
+        </ol>
+
+        <h3>6.2 Resolução Completa e Comentada da Tarefa 5</h3>
+
+        <h4><strong>Passo 1: Comandos de Criação do Projeto</strong></h4>
+        <pre><code>npm create vite@latest challengecss -- --template react
+cd challengecss
+npm install</code></pre>
+
+        <h4><strong>Passo 2: O CSS Global (<code>src/index.css</code>)</strong></h4>
+        <pre><code>/* Arquivo: challengecss/src/index.css (Regras Globais e Layout da Vitrine) */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: Helvetica, Arial, sans-serif;
+  background-color: #f1f5f9;
+  color: #1e293b;
+  padding: 40px 20px;
+}
+
+.titulo_principal_vitrine {
+  text-align: center;
+  color: #0f172a;
+  font-size: 2rem;
+  margin-bottom: 32px;
+  border-bottom: 3px solid #f59e0b;
+  display: inline-block;
+  padding-bottom: 8px;
+}
+
+.header_centralizado {
+  text-align: center;
+}
+
+.car_container {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 24px;
+  max-width: 1100px;
+  margin: 0 auto;
+}</code></pre>
+
+        <h4><strong>Passo 3: O CSS Module do Componente (<code>src/components/Car.module.css</code>)</strong></h4>
+        <pre><code>/* Arquivo: challengecss/src/components/Car.module.css (Escopo Local com Hash) */
+.card {
+  background-color: #ffffff;
+  border: 2px solid #f59e0b;
+  border-radius: 12px;
+  padding: 24px 32px;
+  width: 280px;
+  text-align: left;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+.card:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 10px 20px rgba(245, 158, 11, 0.2);
+}
+
+.car_name {
+  color: #b45309;
+  font-size: 1.4rem;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #fde68a;
+}
+
+.car_list {
+  list-style: none;
+  line-height: 1.9;
+  color: #475569;
+  font-size: 0.95rem;
+}
+
+.badge_novo {
+  display: inline-block;
+  margin-top: 12px;
+  padding: 4px 12px;
+  background-color: #dcfce7;
+  color: #166534;
+  font-weight: bold;
+  font-size: 0.8rem;
+  border-radius: 999px;
+}
+
+.badge_seminovo {
+  display: inline-block;
+  margin-top: 12px;
+  padding: 4px 12px;
+  background-color: #e2e8f0;
+  color: #334155;
+  font-weight: bold;
+  font-size: 0.8rem;
+  border-radius: 999px;
+}</code></pre>
+
+        <h4><strong>Passo 4: O Componente <code>Car.jsx</code> Consumindo o CSS Module</strong></h4>
+        <pre><code class="language-jsx">// Arquivo: challengecss/src/components/Car.jsx
+import styles from './Car.module.css';
+
+function Car({ car }) {
+  const isZeroKm = car.km === 0;
+
+  return (
+    &lt;article className={styles.card}&gt;
+      &lt;h2 className={styles.car_name}&gt;{car.name}&lt;/h2&gt;
+      &lt;ul className={styles.car_list}&gt;
+        &lt;li&gt;
+          &lt;strong&gt;Marca:&lt;/strong&gt; {car.brand}
+        &lt;/li&gt;
+        &lt;li&gt;
+          &lt;strong&gt;Quilometragem:&lt;/strong&gt; {car.km} km
+        &lt;/li&gt;
+        &lt;li&gt;
+          &lt;strong&gt;Cor:&lt;/strong&gt; {car.color}
+        &lt;/li&gt;
+      &lt;/ul&gt;
+
+      {/* Combinando Classe Dinâmica com CSS Modules! */}
+      &lt;span className={isZeroKm ? styles.badge_novo : styles.badge_seminovo}&gt;
+        {isZeroKm ? '✨ 0 KM (Novo)' : '🚗 Seminovo'}
+      &lt;/span&gt;
+    &lt;/article&gt;
+  );
+}
+
+export default Car;</code></pre>
+
+        <h4><strong>Passo 5: O Componente Raiz <code>App.jsx</code></strong></h4>
+        <pre><code class="language-jsx">// Arquivo: challengecss/src/App.jsx
+import Car from './components/Car';
+import './index.css';
+
+function App() {
+  const myCars = [
+    { id: 1, name: 'Fusca', brand: 'VW', km: 10000, color: 'Branca' },
+    { id: 2, name: 'Polo', brand: 'VW', km: 32000, color: 'Cinza' },
+    { id: 3, name: 'Onix', brand: 'Chevrolet', km: 0, color: 'Preto' },
+  ];
+
+  return (
+    &lt;main&gt;
+      &lt;header className="header_centralizado"&gt;
+        &lt;h1 className="titulo_principal_vitrine"&gt;Showroom de Carros — Tarefa 5&lt;/h1&gt;
+      &lt;/header&gt;
+
+      &lt;section className="car_container"&gt;
+        {myCars.map((car) =&gt; (
+          &lt;Car key={car.id} car={car} /&gt;
+        ))}
+      &lt;/section&gt;
+    &lt;/main&gt;
+  );
+}
+
+export default App;</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>🎯 Checklist de Autoavaliação do Módulo 4 (Conclusão da Seção — Aula 62):</strong></p>
+            <ul>
+                <li>Você entende por que uma regra <code>p { color: green; }</code> colocada em <code>MyComponent.css</code> vaza para o <code>App.jsx</code> inteiro?</li>
+                <li>Você sabe por que o atributo <code>style</code> no JSX exige chaves duplas <code>style={{ backgroundColor: 'black' }}</code> e propriedades em <strong>camelCase</strong>?</li>
+                <li>Você domina a aplicação de classes dinâmicas com operador ternário no <code>className={condicao ? 'classe-a' : 'classe-b'}</code>?</li>
+                <li>Você sabe criar e importar um <strong>CSS Module (<code>*.module.css</code>)</strong> usando <code>import styles from './Arquivo.module.css'</code> e nomeando classes com underscore (<code>styles.my_title</code>) para ter escopo 100% isolado por hash?</li>
+            </ul>
+        </div>
+    </div>
+</section>

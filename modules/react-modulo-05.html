@@ -1,0 +1,698 @@
+<span class="anchor" id="react-modulo-5"></span>
+<section data-module-id="react-modulo-5">
+    <h1>5. Formulários com React &mdash; Controlled Inputs, Validação e Reset</h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. CRIANDO FORMULÁRIOS E SEMÂNTICA DE LABELS (AULAS 63-65)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react5-criando-forms"></span>
+    <h2>1. Criando Formulários no React e Semântica de Labels (Aulas 63 a 65)</h2>
+    <p>Os <strong>formulários</strong> são a principal ponte de entrada de dados entre o usuário e a aplicação: telas de login, cadastro de clientes, busca de produtos, filtros de preço, cálculo de frete por CEP e finalização de compra (checkout) dependem inteiramente de formulários bem construídos.</p>
+    <p>No HTML tradicional, os elementos de formulário (<code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code>, <code>&lt;select&gt;</code>) mantêm seu próprio estado interno escondido dentro do DOM do navegador. No <strong>React</strong>, assumimos o controle declarativo desses campos vinculando-os ao <strong>Estado (<code>useState</code>)</strong> para podermos validar dados a cada tecla digitada, preencher campos automaticamente na edição de registros e limpar o formulário instantaneamente após o envio.</p>
+
+    <h3>1.1 Por Que Toda Tag <code>&lt;input&gt;</code> Precisa de uma <code>&lt;label&gt;</code>? (Acessibilidade e UX)</h3>
+    <p>Em desenvolvimento profissional, nunca deixamos um <code>&lt;input&gt;</code> solto na tela apenas com um <code>placeholder</code>. Associar cada campo a uma tag <strong><code>&lt;label&gt;</code></strong> é obrigatório por dois motivos técnicos:</p>
+    <ol>
+        <li><strong>Acessibilidade Web (WCAG e Leitores de Tela):</strong> Softwares leitores de tela (usados por pessoas com deficiência visual) precisam ler o texto da <code>&lt;label&gt;</code> associada para anunciar ao usuário o que deve ser digitado naquele campo quando ele navega com a tecla <code>Tab</code>.</li>
+        <li><strong>Usabilidade e Área de Toque Expandida (UX):</strong> Quando uma <code>&lt;label&gt;</code> está vinculada ao <code>&lt;input&gt;</code>, clicar (ou tocar no celular) sobre o texto <em>"E-mail:"</em> <strong>posiciona o cursor automaticamente dentro da caixa de digitação</strong>, facilitando o preenchimento em telas móveis.</li>
+    </ol>
+
+    <h3>1.2 As Duas Formas de Vincular <code>&lt;label&gt;</code> e <code>&lt;input&gt;</code> no JSX (Aulas 64 e 65)</h3>
+    <p>No React, você pode estabelecer o vínculo entre o rótulo e o campo usando dois padrões:</p>
+    <ol>
+        <li>
+            <p><strong>Padrão 1 &mdash; <code>&lt;label htmlFor="..."&gt;</code> separado do <code>&lt;input id="..."&gt;</code> (Aula 64):</strong></p>
+            <ul>
+                <li>No HTML5 puro, usa-se <code>&lt;label for="name"&gt;</code>. Porém, como vimos no Módulo 2, <code>for</code> é uma palavra reservada do JavaScript para laços de repetição. Por isso, no JSX utilizamos o atributo <strong><code>htmlFor</code></strong> apontando para o mesmo valor do atributo <strong><code>id</code></strong> do <code>&lt;input&gt;</code>:</li>
+            </ul>
+            <pre><code>&lt;div&gt;
+  &lt;label htmlFor="name"&gt;Nome:&lt;/label&gt;
+  &lt;input type="text" id="name" name="name" placeholder="Digite o seu nome" /&gt;
+&lt;/div&gt;</code></pre>
+        </li>
+        <li>
+            <p><strong>Padrão 2 &mdash; <code>&lt;label&gt;</code> Envolvendo o <code>&lt;input&gt;</code> (<em>Label Wrapping</em> &mdash; Aula 65, Recomendado):</strong></p>
+            <ul>
+                <li>A especificação oficial do HTML5 e a documentação do React recomendam uma abordagem ainda mais limpa: <strong>colocar o <code>&lt;input&gt;</code> e um <code>&lt;span&gt;</code> (com o texto do rótulo) diretamente dentro da tag <code>&lt;label&gt; ... &lt;/label&gt;</code></strong>:</li>
+            </ul>
+            <pre><code>&lt;label&gt;
+  &lt;span&gt;E-mail:&lt;/span&gt;
+  &lt;input type="email" name="email" placeholder="Digite o seu e-mail" /&gt;
+&lt;/label&gt;</code></pre>
+            <ul>
+                <li><strong>Por que o Padrão 2 é o favorito no React?</strong> Porque o navegador já sabe que o <code>&lt;input&gt;</code> filho pertence àquela <code>&lt;label&gt;</code> pai, <strong>dispensando completamente o uso de <code>htmlFor</code> e de <code>id</code></strong>! Isso evita o bug clássico de ter IDs duplicados na página quando você reutiliza o mesmo componente de formulário duas vezes na mesma tela.</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>1.3 Código Prático Comentado: Estrutura Inicial do Formulário (<code>MyForm.jsx</code> e <code>MyForm.css</code>)</h3>
+    <pre><code>/* Arquivo: src/components/MyForm.css (Aula 63) */
+form {
+  width: 500px;
+  margin: 0 auto;
+  text-align: left;
+}
+
+input,
+textarea,
+select {
+  display: block;
+  margin-top: 10px;
+}</code></pre>
+
+    <pre><code>// Arquivo: src/components/MyForm.jsx (Aulas 63, 64 e 65)
+import './MyForm.css';
+
+function MyForm() {
+  return (
+    &lt;div&gt;
+      {/* Aula 63: Criação da estrutura base do formulário */}
+      &lt;form&gt;
+        {/* Aula 64: Padrão 1 — Vínculo explícito via htmlFor + id */}
+        &lt;div&gt;
+          &lt;label htmlFor="name"&gt;Nome:&lt;/label&gt;
+          &lt;input
+            type="text"
+            id="name"
+            name="name"
+            placeholder="Digite o seu nome"
+          /&gt;
+        &lt;/div&gt;
+
+        {/* Aula 65: Padrão 2 (Recomendado) — Label envolvendo span + input sem precisar de id */}
+        &lt;label&gt;
+          &lt;span&gt;E-mail:&lt;/span&gt;
+          &lt;input
+            type="email"
+            name="email"
+            placeholder="Digite o seu e-mail"
+          /&gt;
+        &lt;/label&gt;
+
+        &lt;input type="submit" value="Enviar" /&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default MyForm;</code></pre>
+
+    <h3>1.4 Tabela Comparativa: <code>&lt;label htmlFor&gt;</code> vs. <code>&lt;label&gt;</code> Envolvendo o <code>&lt;input&gt;</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério</th>
+                <th>Padrão 1: <code>&lt;label htmlFor="x"&gt;</code> + <code>&lt;input id="x"&gt;</code> (Aula 64)</th>
+                <th>Padrão 2: <code>&lt;label&gt;&lt;span&gt;...&lt;/span&gt;&lt;input /&gt;&lt;/label&gt;</code> (Aula 65)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Necessidade de atributo <code>id</code></strong></td>
+                <td><strong>Obrigatório</strong> (<code>htmlFor</code> e <code>id</code> precisam ser idênticos)</td>
+                <td><strong>Desnecessário</strong> (vínculo automático por hierarquia DOM)</td>
+            </tr>
+            <tr>
+                <td><strong>Risco ao Reutilizar o Componente</strong></td>
+                <td><strong>Alto:</strong> Gera IDs duplicados no HTML se o form aparecer 2x na tela</td>
+                <td><strong>Zero:</strong> Não depende de IDs globais na árvore DOM</td>
+            </tr>
+            <tr>
+                <td><strong>Facilidade de Layout CSS</strong></td>
+                <td>Exige uma <code>&lt;div&gt;</code> extra para agrupar o par label + input</td>
+                <td>A própria tag <code>&lt;label&gt;</code> já serve como container de bloco/flex do campo</td>
+            </tr>
+            <tr>
+                <td><strong>Acessibilidade e Clique no Rótulo</strong></td>
+                <td>100% Funcional</td>
+                <td>100% Funcional (Mais enxuto e recomendado)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. GERENCIAMENTO DE DADOS DE INPUT E STATE INLINE (66-67)   -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react5-state-input"></span>
+    <h2>2. Gerenciamento de Dados de Input e State Inline (Aulas 66 e 67)</h2>
+    <p>Ter as tags <code>&lt;input&gt;</code> desenhadas na tela não basta; precisamos capturar o que o usuário está digitando e armazenar esse valor dentro da memória reativa do componente utilizando o Hook <strong><code>useState</code></strong>.</p>
+
+    <h3>2.1 Como o React Captura Cada Tecla Digitada: <code>onChange</code> e <code>e.target.value</code></h3>
+    <p>Para sincronizar um campo de texto com um estado do React, combinamos três peças:</p>
+    <ol>
+        <li><strong>Um estado dedicado (<code>useState('')</code>):</strong> Ex: <code>const [name, setName] = useState('')</code> e <code>const [email, setEmail] = useState('')</code>.</li>
+        <li><strong>O evento <code>onChange</code> no <code>&lt;input&gt;</code>:</strong> Diferente do HTML puro (onde <code>onchange</code> só dispara quando o usuário tira o foco do campo), no React o evento sintético <strong><code>onChange</code></strong> é disparado <strong>instantaneamente a cada tecla pressionada, apagada ou colada</strong>.</li>
+        <li><strong>A propriedade <code>e.target.value</code>:</strong> O React entrega automaticamente para a função do <code>onChange</code> o objeto do evento sintético <strong><code>e</code></strong>. Dentro dele, <strong><code>e.target</code></strong> representa a tag <code>&lt;input&gt;</code> que sofreu a digitação, e <strong><code>e.target.value</code></strong> contém o texto completo que está escrito dentro do campo naquele exato milissegundo!</li>
+    </ol>
+
+    <h3>2.2 Handler Dedicado (Aula 66) vs. Alteração de State Inline (Aula 67)</h3>
+    <p>Existem duas formas de conectar o evento <code>onChange</code> à função atualizadora do <code>useState</code>:</p>
+    <ol>
+        <li>
+            <p><strong>Abordagem 1 &mdash; Função Handler Separada (Aula 66):</strong></p>
+            <ul>
+                <li>Você cria uma função antes do <code>return</code> (como <code>const handleName = (e) =&gt; { setName(e.target.value); }</code>) e passa sua referência no JSX: <code>onChange={handleName}</code>.</li>
+                <li><strong>Quando usar:</strong> Quando você precisa fazer <strong>mais de uma ação</strong> ao digitar &mdash; por exemplo, formatar uma máscara de CPF/CEP, converter o texto para maiúsculas, disparar uma validação em tempo real ou limpar uma mensagem de erro.</li>
+            </ul>
+        </li>
+        <li>
+            <p><strong>Abordagem 2 &mdash; Alteração de State Inline com Arrow Function (Aula 67):</strong></p>
+            <ul>
+                <li>Quando você quer apenas pegar o texto digitado e salvá-lo direto no state sem nenhuma regra extra no meio do caminho, você escreve uma Arrow Function de uma linha diretamente dentro do atributo <code>onChange</code>:</li>
+            </ul>
+            <pre><code>onChange={(e) =&gt; setEmail(e.target.value)}</code></pre>
+            <ul>
+                <li><strong>Quando usar:</strong> Na grande maioria dos campos simples de formulário! Evita criar 10 funções <code>handleX</code> repetitivas no topo do componente quando elas fariam apenas uma linha <code>setX(e.target.value)</code>.</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>2.3 Código Prático Comentado: Capturando <code>name</code> e <code>email</code> no State (Aulas 66 e 67)</h3>
+    <pre><code>// Arquivo: src/components/MyForm.jsx (Evolução nas Aulas 66 e 67)
+import { useState } from 'react';
+import './MyForm.css';
+
+function MyForm() {
+  // 1. Estados que guardarão em tempo real o que o usuário digitar nos inputs
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+
+  // AULA 66: Função Handler Dedicada (ideal quando há lógica adicional antes do setName)
+  const handleName = (e) =&gt; {
+    setName(e.target.value);
+  };
+
+  // Podemos inspecionar no console que o state atualiza a cada letra digitada:
+  // console.log('Nome atual:', name, '| E-mail atual:', email);
+
+  return (
+    &lt;div&gt;
+      &lt;form&gt;
+        {/* AULA 66: Conectando o input à função dedicada handleName */}
+        &lt;div&gt;
+          &lt;label htmlFor="name"&gt;Nome:&lt;/label&gt;
+          &lt;input
+            type="text"
+            id="name"
+            name="name"
+            placeholder="Digite o seu nome"
+            onChange={handleName}
+          /&gt;
+        &lt;/div&gt;
+
+        {/* AULA 67: Conectando o input via State Inline com Arrow Function (e) =&gt; setEmail(e.target.value) */}
+        &lt;label&gt;
+          &lt;span&gt;E-mail:&lt;/span&gt;
+          &lt;input
+            type="email"
+            name="email"
+            placeholder="Digite o seu e-mail"
+            onChange={(e) =&gt; setEmail(e.target.value)}
+          /&gt;
+        &lt;/label&gt;
+
+        &lt;input type="submit" value="Enviar" /&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default MyForm;</code></pre>
+
+    <h3>2.4 Tabela Comparativa: Função Handler Dedicada vs. State Inline no <code>onChange</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Característica</th>
+                <th>Função Handler Dedicada (<code>onChange={handleName}</code> &mdash; Aula 66)</th>
+                <th>Alteração de State Inline (<code>onChange={(e) =&gt; setEmail(e.target.value)}</code> &mdash; Aula 67)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Volume de Código</strong></td>
+                <td>Mais verboso (exige declarar uma função por input antes do <code>return</code>)</td>
+                <td>Extremamente enxuto e direto no próprio JSX</td>
+            </tr>
+            <tr>
+                <td><strong>Flexibilidade para Regras Extras</strong></td>
+                <td><strong>Alta:</strong> Permite validar, aplicar máscaras ou logar antes de atualizar o state</td>
+                <td><strong>Baixa:</strong> Deve conter apenas a chamada <code>setState(e.target.value)</code></td>
+            </tr>
+            <tr>
+                <td><strong>Leitura de <code>e.target.value</code></strong></td>
+                <td>O objeto <code>e</code> chega automaticamente como 1º parâmetro de <code>handleName(e)</code></td>
+                <td>O objeto <code>e</code> é capturado nos parênteses da Arrow Function <code>(e) =&gt; ...</code></td>
+            </tr>
+            <tr>
+                <td><strong>Recomendação Prática</strong></td>
+                <td>Campos com máscara (CPF, CEP, Moeda) ou validação instantânea</td>
+                <td>Campos diretos de texto, e-mail, textarea e select simples</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. ENVIO DE FORMULÁRIO (onSubmit) E e.preventDefault() (68) -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react5-envio-form"></span>
+    <h2>3. Envio de Formulário (<code>onSubmit</code>) e <code>e.preventDefault()</code> (Aula 68)</h2>
+    <p>Com os dados de <code>name</code> e <code>email</code> devidamente atualizados no <code>useState</code> a cada tecla digitada, o próximo passo é interceptar o momento em que o usuário clica no botão <strong>"Enviar"</strong> (ou pressiona a tecla <strong><code>Enter</code></strong> no teclado) para validar os dados e enviá-los para o servidor (API).</p>
+
+    <h3>3.1 Por Que o Evento <code>onSubmit</code> Fica na Tag <code>&lt;form&gt;</code> (e NÃO um <code>onClick</code> no Botão Submit)?</h3>
+    <p>Um erro comum de iniciantes é ignorar a tag <code>&lt;form&gt;</code> e colocar <code>onClick={handleSubmit}</code> diretamente no botão <code>&lt;button&gt;Enviar&lt;/button&gt;</code>. <strong>Por que o padrão profissional exige <code>&lt;form onSubmit={handleSubmit}&gt;</code>?</strong></p>
+    <ol>
+        <li><strong>Suporte Nativo à Tecla <code>Enter</code>:</strong> Quando o evento <code>onSubmit</code> está na tag <code>&lt;form&gt;</code> e o botão é do tipo <code>submit</code> (<code>&lt;input type="submit" value="Enviar" /&gt;</code> ou <code>&lt;button type="submit"&gt;</code>), o usuário pode digitar o e-mail e simplesmente <strong>apertar <code>Enter</code> no teclado</strong> para enviar o formulário &mdash; comportamento que se perde quando você usa apenas <code>onClick</code> em um botão comum.</li>
+        <li><strong>Validação Nativa do Navegador:</strong> Atributos HTML5 como <code>required</code>, <code>type="email"</code> e <code>minLength</code> só são verificados automaticamente pelo navegador antes de disparar o evento <code>onSubmit</code> da tag <code>&lt;form&gt;</code>.</li>
+    </ol>
+
+    <h3>3.2 O Papel Indispensável do <code>e.preventDefault()</code> em uma SPA React</h3>
+    <p>Se você criar <code>const handleSubmit = (e) =&gt; { console.log(name, email); }</code> sem mais nada e clicar em <strong>"Enviar"</strong>, verá que o console pisca por uma fração de segundo, <strong>a página inteira do navegador recarrega</strong> e tudo o que você digitou desaparece!</p>
+    <p><strong>Por que isso acontece e como o <code>e.preventDefault()</code> resolve?</strong></p>
+    <ul>
+        <li>O comportamento padrão do HTML desde a década de 1990 ao submeter um <code>&lt;form&gt;</code> é fazer uma requisição de navegação tradicional e <strong>recarregar a página inteira (<em>Full Page Reload</em>)</strong>.</li>
+        <li>Em uma <strong>Single Page Application (SPA)</strong> em React, recarregar a página destrói toda a memória JavaScript do navegador, reiniciando todos os <code>useState</code> do zero e interrompendo qualquer chamada assíncrona (<code>fetch</code> / <code>axios</code>) para sua API!</li>
+        <li>Ao chamar <strong><code>e.preventDefault()</code></strong> na <strong>primeira linha</strong> do <code>handleSubmit(e)</code>, você ordena ao navegador: <em>"Cancele o recarregamento padrão da página! Deixe que o React conduza a validação e o envio dos dados via JavaScript sem sair da tela."</em></li>
+    </ul>
+
+    <h3>3.3 Código Prático Comentado: Interceptando o Submit com <code>e.preventDefault()</code> (Aula 68)</h3>
+    <pre><code>// Arquivo: src/components/MyForm.jsx (Aula 68 — Envio de Formulário)
+import { useState } from 'react';
+import './MyForm.css';
+
+function MyForm() {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+
+  const handleName = (e) =&gt; {
+    setName(e.target.value);
+  };
+
+  // AULA 68: Função que intercepta o envio do formulário
+  const handleSubmit = (e) =&gt; {
+    // 1. OBRIGATÓRIO: Impede que o navegador recarregue a página!
+    e.preventDefault();
+
+    // 2. A partir daqui temos controle total: validar dados e enviar para a API (fetch/axios)
+    console.log('Enviando o formulário sem recarregar a SPA...');
+    console.log('Nome:', name, '| E-mail:', email);
+  };
+
+  return (
+    &lt;div&gt;
+      {/* O evento onSubmit é atrelado diretamente à tag &lt;form&gt; */}
+      &lt;form onSubmit={handleSubmit}&gt;
+        &lt;div&gt;
+          &lt;label htmlFor="name"&gt;Nome:&lt;/label&gt;
+          &lt;input
+            type="text"
+            id="name"
+            name="name"
+            placeholder="Digite o seu nome"
+            onChange={handleName}
+          /&gt;
+        &lt;/div&gt;
+
+        &lt;label&gt;
+          &lt;span&gt;E-mail:&lt;/span&gt;
+          &lt;input
+            type="email"
+            name="email"
+            placeholder="Digite o seu e-mail"
+            onChange={(e) =&gt; setEmail(e.target.value)}
+          /&gt;
+        &lt;/label&gt;
+
+        {/* Botão de tipo submit aciona automaticamente o onSubmit do &lt;form&gt; no clique ou no Enter */}
+        &lt;input type="submit" value="Enviar" /&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default MyForm;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Clássica em Formulários:</strong> Todo <code>&lt;button&gt;</code> colocado dentro de uma tag <code>&lt;form&gt;</code> que não especifique o atributo <code>type</code> assume por padrão do HTML o comportamento <strong><code>type="submit"</code></strong>! Se você tiver um botão secundário dentro do formulário (como <em>"Limpar Filtros"</em> ou <em>"Mostrar Senha"</em>) e esquecer de declarar <strong><code>&lt;button type="button"&gt;</code></strong>, clicar nele disparará o <code>onSubmit</code> do formulário por engano!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. CONTROLLED INPUTS E RESET DE FORMULÁRIOS (AULAS 69-70)   -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react5-controlled-reset"></span>
+    <h2>4. Controlled Inputs (Two-Way Binding) e Reset de Formulários (Aulas 69 e 70)</h2>
+    <p>Se olharmos com atenção para o nosso formulário até a Aula 68, descobriremos uma falha importante: o fluxo de dados está funcionando apenas em <strong>mão única (do Input do DOM &rarr; para o <code>useState</code>)</strong>. Se o estado <code>name</code> já começar com um valor inicial (por exemplo, ao abrir a tela de <em>"Editar Perfil"</em> de um usuário que já existe no banco) ou se tentarmos limpar o estado fazendo <code>setName('')</code> após o envio, <strong>a caixa de texto do <code>&lt;input&gt;</code> na tela não reflete o valor do <code>useState</code></strong>!</p>
+    <p>Para que o React tenha <strong>100% de domínio</strong> sobre o que aparece escrito dentro da caixa de texto, precisamos transformar nossos campos em <strong>Controlled Inputs (Componentes Controlados)</strong>.</p>
+
+    <h3>4.1 O que são Controlled Inputs e Como Funciona o Ciclo <code>value</code> + <code>onChange</code>? (Aula 69)</h3>
+    <p>Um <strong>Controlled Input</strong> é um elemento de formulário cujo valor exibido na tela é controlado exclusivamente pelo estado do React, tornando o <code>useState</code> a <strong>"Fonte Única da Verdade" (<em>Single Source of Truth</em>)</strong>.</p>
+    <p>Para transformar qualquer <code>&lt;input&gt;</code> em um Controlled Input, basta adicionar o atributo <strong><code>value={estado}</code></strong> apontando para a mesma variável do <code>useState</code> que o <code>onChange</code> atualiza:</p>
+    <pre><code>&lt;input
+  type="text"
+  name="name"
+  value={name}                              // 1. State -&gt; Input (O React dita o que aparece escrito na caixa)
+  onChange={(e) =&gt; setName(e.target.value)} // 2. Input -&gt; State (A digitação atualiza o state no React)
+/&gt;</code></pre>
+
+    <h4>Caso de Uso Real da Aula 69: Formulário de Edição Pré-Preenchido via Props (<code>user</code>)</h4>
+    <p>Imagine que o <code>App.jsx</code> buscou no banco de dados os dados do usuário logado (<code>user = { name: "Josias", email: "josias@gmail.com" }</code>) e passou esse objeto como prop para <code>&lt;MyForm user={user} /&gt;</code> para que o usuário possa editar seu cadastro:</p>
+    <ol>
+        <li>
+            <p>No <code>useState</code>, inicializamos com uma verificação condicional:</p>
+            <pre><code>const [name, setName] = useState(user ? user.name : '');
+const [email, setEmail] = useState(user ? user.email : '');</code></pre>
+        </li>
+        <li>Graças ao atributo <strong><code>value={name}</code></strong> e <strong><code>value={email}</code></strong> nos inputs, no exato instante em que a página abre, as caixas de texto já aparecem <strong>automaticamente preenchidas</strong> com <code>"Josias"</code> e <code>"josias@gmail.com"</code>, prontas para serem editadas!</li>
+    </ol>
+
+    <h3>4.2 Limpando Formulários Após o Envio (Reset &mdash; Aula 70)</h3>
+    <p>Outra grande vantagem dos <strong>Controlled Inputs</strong> aparece no momento em que o usuário termina de enviar o formulário (<code>handleSubmit</code>):</p>
+    <ul>
+        <li>Como o texto visível dentro de cada <code>&lt;input&gt;</code> está amarrado a <code>value={name}</code> e <code>value={email}</code>, para <strong>esvaziar completamente todas as caixas do formulário na tela</strong>, basta resetar os estados para uma string vazia <code>''</code> no final da função <code>handleSubmit</code>:</li>
+    </ul>
+    <pre><code>// Aula 70: Limpando o formulário instantaneamente após o envio
+setName('');
+setEmail('');</code></pre>
+    <ul>
+        <li>O React re-renderiza o componente com <code>name = ""</code> e <code>email = ""</code>, e os inputs ficam limpos na hora, prontos para um novo cadastro!</li>
+    </ul>
+
+    <h3>4.3 Tabela Comparativa: Uncontrolled Input vs. Controlled Input</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Técnico</th>
+                <th>Uncontrolled Input (Sem <code>value={state}</code>)</th>
+                <th>Controlled Input (<code>value={state}</code> + <code>onChange</code> &mdash; Padrão React)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Quem guarda o valor real do campo?</strong></td>
+                <td>O próprio nó DOM do navegador</td>
+                <td>O <strong>Estado (<code>useState</code>)</strong> do componente React (<em>Single Source of Truth</em>)</td>
+            </tr>
+            <tr>
+                <td><strong>Carregar dados para Edição (<code>user.name</code>)</strong></td>
+                <td>Não preenche se o state mudar depois</td>
+                <td><strong>Automático:</strong> Qualquer valor no <code>useState</code> aparece imediatamente na caixa</td>
+            </tr>
+            <tr>
+                <td><strong>Limpar o campo após o Submit (<code>setName('')</code>)</strong></td>
+                <td><strong>Não limpa a tela</strong> (o texto antigo continua escrito no DOM!)</td>
+                <td><strong>Limpa a tela instantaneamente</strong> ao fazer <code>setName('')</code></td>
+            </tr>
+            <tr>
+                <td><strong>Máscaras e Formatação ao Digitar</strong></td>
+                <td>Difícil (exige manipulação manual do DOM)</td>
+                <td><strong>Trivial:</strong> <code>setCpf(aplicarMascara(e.target.value))</code> reflete na hora no input</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Duas Armadilhas Clássicas com Controlled Inputs no Console do React:</strong></p>
+        <ol>
+            <li><strong>Erro <code>A component is changing an uncontrolled input to be controlled</code>:</strong> Acontece quando você inicializa o estado vazio sem passar string vazia &mdash; ex: <code>useState()</code> (que vale <code>undefined</code>) ou <code>useState(null)</code> &mdash; e passa <code>value={name}</code>. Para o React, <code>value={undefined}</code> significa "input não controlado"; quando o usuário digita a 1ª letra e <code>name</code> vira string, o React reclama da mudança! <strong>Regra de Ouro: Sempre inicialize states de texto com string vazia <code>''</code>: <code>useState(user ? user.name : '')</code>.</strong></li>
+            <li><strong>Caixa de texto congelada (o usuário digita no teclado e nenhuma letra aparece):</strong> Acontece quando você coloca <code>value={name}</code> no <code>&lt;input&gt;</code>, mas esquece de colocar o <code>onChange</code>! Sem o <code>onChange</code> atualizando o state, o React trava o input no valor atual de <code>name</code>.</li>
+        </ol>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. TAGS TEXTAREA E SELECT CONTROLADAS (AULAS 71 E 72)       -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react5-textarea-select"></span>
+    <h2>5. Tags <code>Textarea</code> e <code>Select</code> Controladas no React (Aulas 71 e 72)</h2>
+    <p>No HTML tradicional, os elementos <code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code> e <code>&lt;select&gt;</code> possuíam sintaxes diferentes entre si para definir seus valores iniciais. O React unificou e simplificou todas as três tags para funcionarem <strong>exatamente sob o mesmo padrão de Controlled Input (<code>value={state}</code> + <code>onChange</code>)</strong>!</p>
+
+    <h3>5.1 A Tag <code>&lt;textarea&gt;</code> no React (Textos Multilinhas &mdash; Aula 71)</h3>
+    <ul>
+        <li><strong>No HTML Clássico:</strong> O texto de uma <code>&lt;textarea&gt;</code> era colocado como conteúdo filho no meio da tag de abertura e fechamento: <code>&lt;textarea&gt;Texto inicial aqui&lt;/textarea&gt;</code>.</li>
+        <li><strong>No React (JSX):</strong> A <code>&lt;textarea&gt;</code> funciona exatamente igual a um <code>&lt;input type="text" /&gt;</code>! Você controla seu conteúdo através dos atributos <strong><code>value={bio}</code></strong> e <strong><code>onChange={(e) =&gt; setBio(e.target.value)}</code></strong>:</li>
+    </ul>
+    <pre><code>// Aula 71: Tag &lt;textarea&gt; controlada por state no React
+const [bio, setBio] = useState(user ? user.bio : '');
+
+&lt;label&gt;
+  &lt;span&gt;Bio:&lt;/span&gt;
+  &lt;textarea
+    name="bio"
+    placeholder="Descrição do usuário"
+    onChange={(e) =&gt; setBio(e.target.value)}
+    value={bio}
+  &gt;&lt;/textarea&gt;
+&lt;/label&gt;</code></pre>
+
+    <h3>5.2 A Tag <code>&lt;select&gt;</code> no React (Listas Suspensas / Dropdowns &mdash; Aula 72)</h3>
+    <ul>
+        <li><strong>No HTML Clássico:</strong> Para deixar uma opção pré-selecionada em um <code>&lt;select&gt;</code>, você precisava adicionar o atributo <code>selected</code> na tag filha <code>&lt;option value="admin" selected&gt;Administrador&lt;/option&gt;</code>.</li>
+        <li><strong>No React (JSX):</strong> <strong>Nunca utilizamos o atributo <code>selected</code> nas tags <code>&lt;option&gt;</code>!</strong> Em vez disso, colocamos o atributo <strong><code>value={role}</code></strong> e o evento <strong><code>onChange={(e) =&gt; setRole(e.target.value)}</code></strong> diretamente na tag pai <strong><code>&lt;select&gt;</code></strong>. O React compara automaticamente o valor de <code>role</code> com o <code>value</code> de cada <code>&lt;option&gt;</code> filha e marca a opção correspondente como ativa!</li>
+    </ul>
+    <pre><code>// Aula 72: Tag &lt;select&gt; controlada pela prop value={role} na tag pai &lt;select&gt;
+const [role, setRole] = useState(user ? user.role : 'user');
+
+&lt;label&gt;
+  &lt;span&gt;Função no sistema:&lt;/span&gt;
+  &lt;select
+    name="role"
+    onChange={(e) =&gt; setRole(e.target.value)}
+    value={role}
+  &gt;
+    &lt;option value="user"&gt;Usuário&lt;/option&gt;
+    &lt;option value="editor"&gt;Editor&lt;/option&gt;
+    &lt;option value="admin"&gt;Administrador&lt;/option&gt;
+  &lt;/select&gt;
+&lt;/label&gt;</code></pre>
+
+    <h3>5.3 Tabela Comparativa: Formulários no HTML Clássico vs. Formulários Controlados no React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Elemento de Formulário</th>
+                <th>Como Define o Valor no HTML Clássico</th>
+                <th>Como Define o Valor Controlado no React (JSX)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>&lt;input type="text" /&gt;</code></strong></td>
+                <td><code>&lt;input value="Texto"&gt;</code></td>
+                <td><code>&lt;input value={name} onChange={(e) =&gt; setName(e.target.value)} /&gt;</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>&lt;textarea&gt;</code></strong></td>
+                <td><code>&lt;textarea&gt;Texto&lt;/textarea&gt;</code> <em>(filho interno)</em></td>
+                <td><code>&lt;textarea value={bio} onChange={(e) =&gt; setBio(e.target.value)} /&gt;</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>&lt;select&gt;</code></strong></td>
+                <td><code>&lt;option value="adm" selected&gt;</code> <em>(na filha)</em></td>
+                <td><code>&lt;select value={role} onChange={(e) =&gt; setRole(e.target.value)}&gt;</code> <em>(na tag pai!)</em></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 6. LABORATÓRIO PRÁTICO: FORMULÁRIO COMPLETO (AULA 73)       -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react5-lab"></span>
+    <div class="lab-section">
+        <h2>6. Prática Guiada &amp; Desafio: Formulário Completo de Cadastro e Edição (Aula 73)</h2>
+        <p>Para consolidar 100% da <strong>Seção 5 (Aulas 63 a 73)</strong>, vamos reunir toda a evolução construída ao longo do módulo no projeto completo do componente <strong><code>MyForm.jsx</code></strong>, preparado tanto para <strong>novo cadastro</strong> quanto para <strong>edição pré-preenchida via prop <code>user</code></strong>, com <code>&lt;input&gt;</code>, <code>&lt;textarea&gt;</code>, <code>&lt;select&gt;</code>, interceptação de envio (<code>e.preventDefault()</code>) e limpeza automática de todos os campos (<em>reset</em>).</p>
+
+        <h3>6.1 Passo 1: Estilização Completa do Formulário (<code>src/components/MyForm.css</code>)</h3>
+        <pre><code>/* Arquivo: src/components/MyForm.css (Aulas 63 a 73) */
+.form-card {
+  width: 500px;
+  max-width: 100%;
+  margin: 24px auto;
+  padding: 28px;
+  text-align: left;
+  background-color: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+}
+
+.form-card label {
+  display: block;
+  font-weight: 600;
+  color: #334155;
+  margin-bottom: 6px;
+}
+
+.form-card input[type="text"],
+.form-card input[type="email"],
+.form-card textarea,
+.form-card select {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  margin-bottom: 18px;
+  padding: 10px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  font-family: inherit;
+  background-color: #f8fafc;
+}
+
+.form-card textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.form-card input[type="submit"] {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  background-color: #2563eb;
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: bold;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.form-card input[type="submit"]:hover {
+  background-color: #1d4ed8;
+}</code></pre>
+
+        <h3>6.2 Passo 2: O Componente <code>MyForm.jsx</code> Completo e Comentado</h3>
+        <pre><code>// Arquivo: src/components/MyForm.jsx (Implementação Completa — Aulas 63 a 73)
+import { useState } from 'react';
+import './MyForm.css';
+
+function MyForm({ user }) {
+  // 1. Controlled Inputs inicializados com os dados da prop `user` (caso seja Edição)
+  //    ou com string vazia '' (caso seja um Novo Cadastro) — Aula 69
+  const [name, setName] = useState(user ? user.name : '');
+  const [email, setEmail] = useState(user ? user.email : '');
+  const [bio, setBio] = useState(user ? user.bio : '');
+  const [role, setRole] = useState(user ? user.role : 'user');
+
+  // 2. Handler dedicado para o campo Nome — Aula 66
+  const handleName = (e) =&gt; {
+    setName(e.target.value);
+  };
+
+  // 3. Handler de envio do formulário — Aulas 68 e 70
+  const handleSubmit = (e) =&gt; {
+    // Impede o reload padrão da página HTML
+    e.preventDefault();
+
+    console.log('--- Formulário Submetido com Sucesso! ---');
+    console.log('Nome:', name);
+    console.log('E-mail:', email);
+    console.log('Biografia:', bio);
+    console.log('Função no Sistema:', role);
+
+    // 4. Reset do Formulário (Aula 70):
+    // Como todos os campos têm value={state}, zerar os states limpa a tela instantaneamente!
+    setName('');
+    setEmail('');
+    setBio('');
+    setRole('user');
+  };
+
+  return (
+    &lt;div&gt;
+      {/* Aula 63 e 68: Tag &lt;form&gt; conectada ao onSubmit */}
+      &lt;form className="form-card" onSubmit={handleSubmit}&gt;
+        {/* Aula 64, 66 e 69: Label com htmlFor + Handler dedicado + Controlled Input */}
+        &lt;div&gt;
+          &lt;label htmlFor="name"&gt;Nome:&lt;/label&gt;
+          &lt;input
+            type="text"
+            id="name"
+            name="name"
+            placeholder="Digite o seu nome"
+            onChange={handleName}
+            value={name}
+          /&gt;
+        &lt;/div&gt;
+
+        {/* Aula 65, 67 e 69: Label envolvendo o input + State Inline + Controlled Input */}
+        &lt;label&gt;
+          &lt;span&gt;E-mail:&lt;/span&gt;
+          &lt;input
+            type="email"
+            name="email"
+            placeholder="Digite o seu e-mail"
+            onChange={(e) =&gt; setEmail(e.target.value)}
+            value={email}
+          /&gt;
+        &lt;/label&gt;
+
+        {/* Aula 71: Tag &lt;textarea&gt; controlada por value={bio} e onChange */}
+        &lt;label&gt;
+          &lt;span&gt;Bio:&lt;/span&gt;
+          &lt;textarea
+            name="bio"
+            placeholder="Descrição e experiência do usuário"
+            onChange={(e) =&gt; setBio(e.target.value)}
+            value={bio}
+          &gt;&lt;/textarea&gt;
+        &lt;/label&gt;
+
+        {/* Aula 72: Tag &lt;select&gt; controlada por value={role} na tag pai &lt;select&gt; */}
+        &lt;label&gt;
+          &lt;span&gt;Função no sistema:&lt;/span&gt;
+          &lt;select
+            name="role"
+            onChange={(e) =&gt; setRole(e.target.value)}
+            value={role}
+          &gt;
+            &lt;option value="user"&gt;Usuário&lt;/option&gt;
+            &lt;option value="editor"&gt;Editor&lt;/option&gt;
+            &lt;option value="admin"&gt;Administrador&lt;/option&gt;
+          &lt;/select&gt;
+        &lt;/label&gt;
+
+        &lt;input type="submit" value="Enviar Cadastro" /&gt;
+      &lt;/form&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default MyForm;</code></pre>
+
+        <h3>6.3 Passo 3: Testando o Preenchimento Automático de Edição no <code>App.jsx</code></h3>
+        <pre><code>// Arquivo: src/App.jsx
+import MyForm from './components/MyForm';
+import './App.css';
+
+function App() {
+  return (
+    &lt;div className="App"&gt;
+      &lt;h1&gt;Formulários Controlados em React (Seção 5)&lt;/h1&gt;
+
+      {/* Passamos o objeto `user` simulando um registro carregado do banco para edição */}
+      &lt;MyForm
+        user={{
+          name: 'Josias',
+          email: 'josias@gmail.com',
+          bio: 'Sou um advogado especialista em Direito Digital',
+          role: 'admin',
+        }}
+      /&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>🎯 Checklist de Autoavaliação do Módulo 5 (Conclusão da Seção &mdash; Aula 73):</strong></p>
+            <ul>
+                <li>Você sabe a diferença entre vincular uma label com <code>htmlFor="id"</code> (Aula 64) e envolver o input diretamente dentro de <code>&lt;label&gt;...&lt;/label&gt;</code> (Aula 65)?</li>
+                <li>Você sabe quando criar uma função separada <code>handleName(e)</code> (Aula 66) e quando atualizar o state inline <code>onChange={(e) =&gt; setEmail(e.target.value)}</code> (Aula 67)?</li>
+                <li>Você nunca esquece de colocar <code>e.preventDefault()</code> na primeira linha do <code>handleSubmit(e)</code> (Aula 68)?</li>
+                <li>Você entende por que o atributo <code>value={state}</code> (Controlled Input &mdash; Aula 69) é o que permite tanto pré-preencher formulários de edição quanto limpar todas as caixas na tela fazendo <code>setName('')</code> (Aula 70)?</li>
+                <li>Você domina o uso de <code>value</code> + <code>onChange</code> nas tags <code>&lt;textarea&gt;</code> (Aula 71) e <code>&lt;select&gt;</code> (Aula 72)?</li>
+            </ul>
+        </div>
+    </div>
+</section>

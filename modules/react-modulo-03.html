@@ -1,0 +1,1108 @@
+<span class="anchor" id="react-modulo-3"></span>
+<section data-module-id="react-modulo-3">
+    <h1>3. Avançando em React — Hooks, Listas, Props e Composição</h1>
+
+    <span class="anchor-h2" id="react3-imagens"></span>
+    <h2>1. Imagens no React: Pasta <code>public/</code> vs. <code>src/assets/</code> (Aulas 35 e 36)</h2>
+
+    <h4>No desenvolvimento de interfaces modernas com <strong>React e Vite</strong>, o carregamento de recursos visuais (imagens <code>.jpg</code>, <code>.png</code>, <code>.webp</code> e vetores <code>.svg</code>) não ocorre de uma única forma. O template oficial do Vite divide o armazenamento de imagens em dois diretórios com comportamentos de compilação radicalmente distintos: a pasta <strong><code>public/</code></strong> (na raiz do projeto) e a pasta <strong><code>src/assets/</code></strong> (dentro do código-fonte).</h4>
+
+    <h4>Compreender como o empacotador (<em>bundler</em> Rollup/esbuild do Vite) trata cada uma dessas pastas durante o comando <code>npm run build</code> é essencial para evitar imagens quebradas (<code>Erro 404</code>) em produção e aproveitar otimizações automáticas de cache e performance.</h4>
+
+    <h3>1.1 Imagens na Pasta <code>public/</code> (Acesso Direto pela Raiz <code>/</code> — Aula 35)</h3>
+    <h4>A pasta <code>public/</code> funciona como um diretório de arquivos estáticos puros que <strong>não passam pelo pipeline de compilação do JavaScript</strong>:</h4>
+    <ul>
+        <li><strong>Cópia Direta no Build (<em>As-Is</em>):</strong> Quando você executa <code>npm run build</code>, o Vite simplesmente copia todos os arquivos de <code>public/</code> diretamente para a raiz da pasta final de produção (<code>dist/</code>), mantendo exatamente o mesmo nome de arquivo original.</li>
+        <li><strong>Como Referenciar no JSX:</strong> Como o conteúdo de <code>public/</code> é servido na raiz do servidor web (<code>http://localhost:5173/</code>), basta apontar o atributo <code>src</code> da tag <code>&lt;img /&gt;</code> para uma <strong>string literal iniciando com barra <code>/</code></strong>:
+            <pre><code class="language-jsx">&lt;img src="/img1.jpg" alt="Paisagem servida a partir da pasta public" /&gt;</code></pre>
+        </li>
+        <li><strong>Quando Utilizar <code>public/</code>:</strong>
+            <ul>
+                <li>Arquivos exigidos em caminhos fixos na raiz do domínio: <code>favicon.ico</code>, <code>robots.txt</code>, <code>manifest.json</code>, imagens de compartilhamento social (<em>Open Graph</em> / <code>og-image.png</code>);</li>
+                <li>Arquivos referenciados dinamicamente por nome externo onde você <strong>não deseja</strong> que o Vite altere o nome do arquivo com hash.</li>
+            </ul>
+        </li>
+    </ul>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Clássica com a Pasta <code>public/</code>:</strong> Nunca escreva a palavra <code>/public/</code> dentro do atributo <code>src</code> (como <code>&lt;img src="/public/img1.jpg" /&gt;</code> ou <code>&lt;img src="../public/img1.jpg" /&gt;</code>)! Embora alguns servidores locais possam tolerar caminhos relativos em desenvolvimento, no pacote final de produção (pasta <code>dist/</code>) a subpasta <code>public</code> deixa de existir e seus arquivos sobem para a raiz <code>/</code>. <strong>O caminho correto é sempre <code>src="/img1.jpg"</code>.</strong></p>
+    </div>
+
+    <h3>1.2 Imagens na Pasta <code>src/assets/</code> (Importação como Módulo ES6 — Aula 36)</h3>
+    <h4>Os arquivos colocados dentro de <code>src/assets/</code> (ou em qualquer subpasta dentro de <code>src/</code>) são tratados pelo Vite como <strong>módulos integrantes do grafo de dependências do seu código JavaScript</strong>:</h4>
+    <ul>
+        <li><strong>Como Referenciar no JSX:</strong> Em vez de escrever o caminho da imagem como uma string direta na tag <code>&lt;img /&gt;</code>, você <strong>importa a imagem no topo do componente</strong> usando a sintaxe <code>import</code> do ES6 (como se fosse um componente ou variável) e a injeta no atributo <code>src</code> usando <strong>Template Expressions <code>{ }</code></strong>:
+            <pre><code class="language-jsx">import CityPhoto from '../assets/city.jpg';
+// ...
+&lt;img src={CityPhoto} alt="Vista da cidade" /&gt;</code></pre>
+        </li>
+        <li><strong>As 4 Grandes Vantagens Técnicas de <code>src/assets/</code> no Build de Produção:</strong>
+            <ol>
+                <li><strong>Cache Busting Automático com Hash de Conteúdo:</strong> Durante o <code>npm run build</code>, o Vite analisa o conteúdo binário da imagem e gera um nome único com hash na pasta <code>dist/assets/</code> (ex: <code>city-a8f3b2c1.jpg</code>). Isso permite que servidores e CDNs façam cache da imagem no navegador do usuário por <strong>1 ano inteiro</strong>. Se você trocar a foto no futuro, o hash muda automaticamente e nenhum usuário fica preso vendo a foto antiga em cache!</li>
+                <li><strong>Validação em Tempo de Compilação (Zero 404 Silencioso):</strong> Se você errar a digitação do arquivo em <code>import CityPhoto from '../assets/citi.jpg'</code>, o Vite interrompe a compilação na hora e avisa no terminal qual arquivo está faltando, impedindo que uma imagem quebrada vá para produção.</li>
+                <li><strong>Inlining Automático em Base64 (<code>&lt; 4KB</code>):</strong> Imagens e ícones muito pequenos (menores que <code>4096 bytes</code>) são convertidos automaticamente pelo Vite em strings <em>Data URL Base64</em> embutidas dentro do próprio JavaScript, eliminando requisições HTTP extras.</li>
+                <li><strong>Eliminação de Arquivos Não Utilizados (<em>Dead Asset Elimination</em>):</strong> Se você tiver 50 fotos de teste dentro de <code>src/assets/</code>, mas apenas 3 forem importadas nos seus componentes, o Vite incluirá <strong>apenas as 3 fotos usadas</strong> na pasta <code>dist/</code> final!</li>
+            </ol>
+        </li>
+    </ul>
+
+    <h3>1.3 Exemplo Prático Completo: <code>public/</code> vs. <code>src/assets/</code> Lado a Lado</h3>
+    <pre><code class="language-jsx">// Arquivo: src/components/ExibicaoImagens.jsx
+// 1. Importando a imagem de src/assets/ como uma variável JavaScript (Aula 36)
+import CidadeImg from '../assets/city.jpg';
+
+function ExibicaoImagens() {
+  return (
+    &lt;section className="galeria-estudo"&gt;
+      &lt;h2&gt;Gerenciamento de Imagens no React com Vite&lt;/h2&gt;
+
+      {/* AULA 35: Imagem localizada em public/img1.jpg */}
+      {/* Acessada diretamente por string a partir da raiz "/" */}
+      &lt;figure className="card-imagem"&gt;
+        &lt;img
+          src="/img1.jpg"
+          alt="Paisagem natural carregada da pasta public"
+          width={420}
+          height={260}
+        /&gt;
+        &lt;figcaption&gt;
+          &lt;strong&gt;Pasta public/:&lt;/strong&gt; Acessada via string estática &lt;code&gt;src="/img1.jpg"&lt;/code&gt;
+        &lt;/figcaption&gt;
+      &lt;/figure&gt;
+
+      {/* AULA 36: Imagem localizada em src/assets/city.jpg */}
+      {/* Importada no topo do arquivo e injetada via Template Expression {CidadeImg} */}
+      &lt;figure className="card-imagem"&gt;
+        &lt;img
+          src={CidadeImg}
+          alt="Paisagem urbana importada de src/assets"
+          width={420}
+          height={260}
+        /&gt;
+        &lt;figcaption&gt;
+          &lt;strong&gt;Pasta src/assets/:&lt;/strong&gt; Importada via ES Module &lt;code&gt;src=&#123;CidadeImg&#125;&lt;/code&gt;
+        &lt;/figcaption&gt;
+      &lt;/figure&gt;
+    &lt;/section&gt;
+  );
+}
+
+export default ExibicaoImagens;</code></pre>
+
+    <h3>1.4 Tabela Comparativa: Pasta <code>public/</code> vs. Pasta <code>src/assets/</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Técnico</th>
+                <th>Pasta <code>public/</code> (Aula 35)</th>
+                <th>Pasta <code>src/assets/</code> (Aula 36 — Padrão Recomendado)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Sintaxe no Componente</strong></td>
+                <td>String literal: <code>&lt;img src="/img1.jpg" /&gt;</code></td>
+                <td>Import ES6 + Interpolação: <code>&lt;img src={CidadeImg} /&gt;</code></td>
+            </tr>
+            <tr>
+                <td><strong>Processamento pelo Vite</strong></td>
+                <td><strong>Nenhum:</strong> Copiado sem alterações para <code>dist/</code></td>
+                <td><strong>Completo:</strong> Otimizado e incluído no grafo de módulos</td>
+            </tr>
+            <tr>
+                <td><strong>Nome do Arquivo no Build (<code>dist/</code>)</strong></td>
+                <td>Mantém o nome original (<code>dist/img1.jpg</code>)</td>
+                <td>Recebe hash de cache busting (<code>dist/assets/city-8f92a1.jpg</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Detecção de Arquivo Faltando</strong></td>
+                <td><strong>Falha silenciosa:</strong> Só aparece o ícone de imagem quebrada (404) no navegador</td>
+                <td><strong>Falha imediata no Build/Terminal:</strong> O Vite avisa na hora que o arquivo não existe</td>
+            </tr>
+            <tr>
+                <td><strong>Inlining Base64 (&lt; 4KB)</strong></td>
+                <td><strong>Não</strong> (sempre faz requisição HTTP separada)</td>
+                <td><strong>Sim</strong> (embute arquivos &lt; 4KB como Data URL automaticamente)</td>
+            </tr>
+            <tr>
+                <td><strong>Arquivos Não Usados no Código</strong></td>
+                <td>São copiados para produção mesmo sem uso</td>
+                <td>São ignorados no build final (economiza tamanho de deploy)</td>
+            </tr>
+            <tr>
+                <td><strong>Caso de Uso Ideal</strong></td>
+                <td><code>favicon.ico</code>, <code>robots.txt</code>, <code>manifest.json</code>, OpenGraph fixo</td>
+                <td><strong>Logos, fotos de interface, ícones, banners e ilustrações de componentes</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-dica">
+        <p><strong>💡 Regra Prática de Engenharia:</strong> Na dúvida sobre onde salvar uma imagem da sua interface, <strong>prefira sempre <code>src/assets/</code></strong>. O tratamento via <code>import</code> funciona exatamente como uma variável comum: você pode passá-la via <em>props</em>, armazená-la em arrays de objetos e ter garantia total de que o arquivo existe e terá cache otimizado em produção.</p>
+    </div>
+
+    <hr>
+
+    <span class="anchor-h2" id="react3-hooks-usestate"></span>
+    <h2>2. O que são Hooks e Gerenciamento de Estado com <code>useState</code> (Aulas 37 e 38)</h2>
+
+    <h4>Até o módulo anterior, nossos componentes exibiam informações estáticas. Porém, em aplicações reais, a tela precisa mudar dinamicamente após o carregamento: um contador que sobe ao clicar, um modal que abre, um carrinho que adiciona produtos ou um nome de usuário que é editado. No React, essa "memória viva" do componente é chamada de <strong>Estado (State)</strong> e é gerenciada através de <strong>Hooks</strong>.</h4>
+
+    <h3>2.1 Por que Variáveis Comuns (<code>let x = 10</code>) NÃO Atualizam a Tela no React? (Aula 37)</h3>
+    <h4>Um erro muito comum de quem vem do JavaScript tradicional é declarar uma variável com <code>let</code> dentro do componente e tentar alterá-la dentro de um evento <code>onClick</code>:</h4>
+    <pre><code class="language-jsx">// ❌ POR QUE ISSO NÃO FUNCIONA NO REACT?
+let valorComum = 10;
+// No clique: valorComum = 15;</code></pre>
+
+    <h4>Se você clicar no botão e inspecionar com <code>console.log(valorComum)</code>, verá que o número mudou para <code>15</code> na memória temporária da função, <strong>mas na tela do navegador o número continuará congelado em <code>10</code>!</strong> Isso acontece por dois motivos fundamentais da arquitetura do React:</h4>
+    <ol>
+        <li><strong>Mutações em variáveis locais não disparam Re-renderização (<em>No Trigger</em>):</strong> O React é declarativo. Ele só redesenha a interface no Virtual DOM quando é explicitamente avisado de que o estado mudou. Alterar uma variável <code>let</code> comum é invisível para o motor do React.</li>
+        <li><strong>Variáveis locais são destruídas e recriadas a cada Renderização (<em>No Persistence</em>):</strong> Um componente funcional é apenas uma função JavaScript. Toda vez que o React re-renderiza o componente, ele <strong>executa a função inteira novamente do topo ao fim</strong>. Na nova execução, a linha <code>let valorComum = 10;</code> roda de novo e <strong>reseta a variável para <code>10</code></strong>, apagando qualquer alteração anterior!</li>
+    </ol>
+
+    <h3>2.2 O que são Hooks e como funciona o <code>useState</code>? (Aula 38)</h3>
+    <h4>Introduzidos no React 16.8, os <strong>Hooks</strong> (ganchos) são funções especiais fornecidas pelo próprio React — todas identificadas pelo prefixo <strong><code>use</code></strong> (<code>useState</code>, <code>useEffect</code>, <code>useRef</code>, <code>useContext</code>, <code>useMemo</code>) — que permitem "conectar" (<em>hook into</em>) recursos internos do motor do React (como memória de estado e ciclo de vida) a partir de componentes funcionais simples.</h4>
+
+    <h4>O <strong><code>useState</code></strong> é o Hook mais importante do React. Ele resolve os dois problemas das variáveis comuns de uma só vez:</h4>
+    <ol>
+        <li><strong>Reserva uma célula de memória persistente fora da função (no nó <em>Fiber</em> do componente):</strong> O valor guardado no <code>useState</code> sobrevive intacto entre as re-renderizações.</li>
+        <li><strong>Fornece uma função atualizadora que dispara a Re-renderização:</strong> Quando você chama a função <code>set...</code>, o React atualiza o valor na memória interna, re-executa a função do componente com o dado novo e atualiza cirurgicamente o DOM real!</li>
+    </ol>
+
+    <h4><strong>Anatomia da Sintaxe do <code>useState</code>:</strong></h4>
+    <pre><code class="language-jsx">import { useState } from 'react';
+
+// Desestruturação de Array (Array Destructuring):
+const [number, setNumber] = useState(15);</code></pre>
+    <ul>
+        <li><strong><code>import { useState } from 'react'</code>:</strong> Importação nomeada obrigatória no topo do arquivo.</li>
+        <li><strong><code>useState(15)</code>:</strong> O argumento passado entre parênteses (<code>15</code>) é o <strong>Estado Inicial (<em>Initial State</em>)</strong>. Ele é lido pelo React <strong>apenas na primeira vez que o componente nasce na tela (Mount)</strong>. Nas re-renderizações seguintes, esse argumento inicial é ignorado.</li>
+        <li><strong><code>const [number, setNumber]</code>:</strong> O <code>useState</code> retorna sempre um <strong>Array com exatamente 2 posições</strong>:
+            <ol>
+                <li><strong>Posição 0 (<code>number</code> — O Valor Atual do Estado):</strong> Variável somente-leitura que contém o valor do estado nesta renderização.</li>
+                <li><strong>Posição 1 (<code>setNumber</code> — A Função Atualizadora / <em>Setter</em>):</strong> Função que você chama para alterar o estado e ordenar que o React re-renderize o componente (por convenção estrita, sempre nomeada como <strong><code>set</code> + NomeDaVariavel</strong> em camelCase: <code>user</code> &rarr; <code>setUser</code>, <code>count</code> &rarr; <code>setCount</code>).</li>
+            </ol>
+        </li>
+    </ul>
+
+    <h3>2.3 Código Prático Comentado: Variável Comum vs. <code>useState</code> (<code>ManageData.jsx</code>)</h3>
+    <pre><code class="language-jsx">// Arquivo: src/components/ManageData.jsx (Aulas 37 e 38)
+import { useState } from 'react';
+
+function ManageData() {
+  // 1. Variável JavaScript comum: não possui reatividade no React
+  let someData = 10;
+
+  // 2. Estado Reativo com o Hook useState iniciando com o valor 15
+  const [number, setNumber] = useState(15);
+
+  return (
+    &lt;div className="painel-estado"&gt;
+      {/* Experimento 1: Tentando mudar uma variável let comum */}
+      &lt;div className="bloco-teste"&gt;
+        &lt;p&gt;Valor da variável comum (someData): &lt;strong&gt;{someData}&lt;/strong&gt;&lt;/p&gt;
+        &lt;button
+          onClick={() =&gt; {
+            someData = 15;
+            console.log('Variável mudou no console para:', someData, 'mas a tela NÃO atualiza!');
+          }}
+        &gt;
+          Mudar variável comum para 15
+        &lt;/button&gt;
+      &lt;/div&gt;
+
+      &lt;hr /&gt;
+
+      {/* Experimento 2: Alterando o estado reativo com setNumber */}
+      &lt;div className="bloco-teste"&gt;
+        &lt;p&gt;Valor do Estado com useState (number): &lt;strong&gt;{number}&lt;/strong&gt;&lt;/p&gt;
+        &lt;button onClick={() =&gt; setNumber(25)}&gt;
+          Mudar o State para 25
+        &lt;/button&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ManageData;</code></pre>
+
+    <h3>2.4 As 2 Regras Estritas dos Hooks (Rules of Hooks)</h3>
+    <h4>Para que o React saiba exatamente a qual <code>useState</code> cada célula de memória pertence, a documentação oficial (<code>react.dev</code>) impõe <strong>duas regras inegociáveis</strong>:</h4>
+    <ol>
+        <li><strong>Regra 1 — Chame Hooks APENAS no Nível Superior (Top Level) do Componente:</strong>
+            <ul>
+                <li><strong>Jamais</strong> declare <code>useState</code> (ou qualquer outro Hook) dentro de blocos condicionais (<code>if / else</code>), laços de repetição (<code>for</code>, <code>while</code>) ou dentro de funções de clique aninhadas.</li>
+                <li>Os Hooks devem ficar sempre nas <strong>primeiras linhas do corpo da função do componente</strong>, antes de qualquer <code>return</code>. Isso garante que os Hooks sejam executados exatamente na mesma ordem em todas as renderizações.</li>
+            </ul>
+        </li>
+        <li><strong>Regra 2 — Chame Hooks APENAS dentro de Componentes React ou Custom Hooks:</strong>
+            <ul>
+                <li>Nunca chame <code>useState</code> em funções JavaScript auxiliares comuns que não sejam componentes React.</li>
+            </ul>
+        </li>
+    </ol>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Mental: O Estado é um Snapshot (Fotografia da Renderização Atual):</strong></p>
+        <p>Se dentro de uma função de clique você escrever:</p>
+        <pre><code>setNumber(25);
+console.log(number); // Imprime 15 (e NÃO 25!)</code></pre>
+        <p>Por que o <code>console.log</code> ainda mostra o valor antigo <code>15</code>? Porque chamar <code>setNumber(25)</code> <strong>não altera a constante <code>number</code> da execução atual</strong>! Ele agenda uma <strong>nova renderização</strong> da função <code>ManageData()</code>. Somente quando o React re-executar a função no próximo ciclo é que a nova constante <code>number</code> nascerá com o valor <code>25</code>.</p>
+    </div>
+
+    <h3>2.5 Tabela Comparativa: Variável Local (<code>let</code>) vs. Estado React (<code>useState</code>)</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Característica</th>
+                <th>Variável Local (<code>let valor = 10</code>)</th>
+                <th>Estado React (<code>const [valor, setValor] = useState(10)</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Onde fica armazenada?</strong></td>
+                <td>Na pilha de execução temporária (stack) da função</td>
+                <td>Na memória interna persistente do React (<em>Fiber Node</em>)</td>
+            </tr>
+            <tr>
+                <td><strong>Sobrevive a um Re-render?</strong></td>
+                <td><strong>Não:</strong> É apagada e reinicializada para <code>10</code> a cada render</td>
+                <td><strong>Sim:</strong> Mantém o último valor atualizado entre todos os renders</td>
+            </tr>
+            <tr>
+                <td><strong>Atualiza a Tela ao Mudar?</strong></td>
+                <td><strong>Não:</strong> Mudar <code>valor = 20</code> não avisa o Virtual DOM</td>
+                <td><strong>Sim:</strong> Chamar <code>setValor(20)</code> agenda re-render e atualiza o DOM</td>
+            </tr>
+            <tr>
+                <td><strong>Como deve ser modificada?</strong></td>
+                <td>Atribuição direta (<code>valor = 20</code>)</td>
+                <td><strong>Exclusivamente via função setter (<code>setValor(20)</code>)</strong> — nunca <code>valor = 20</code></td>
+            </tr>
+            <tr>
+                <td><strong>Quando utilizar?</strong></td>
+                <td>Cálculos temporários derivados durante o próprio render</td>
+                <td>Qualquer dado que muda com o tempo/interação e precisa refletir na UI</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react3-listas-key"></span>
+    <h2>3. Renderização de Listas (<code>.map</code>) e a Propriedade <code>key</code> (Aulas 39 e 40)</h2>
+
+    <h4>Praticamente toda aplicação web real exibe coleções de dados: uma vitrine de produtos, uma tabela de clientes, um feed de comentários ou um menu de navegação. No React, não repetimos tags <code>&lt;li&gt;</code> ou cards manualmente; transformamos <strong>arrays de dados JavaScript</strong> em <strong>arrays de elementos JSX</strong> de forma dinâmica.</h4>
+
+    <h3>3.1 Por que usamos <code>.map()</code> em vez de <code>for</code> ou <code>forEach</code> no JSX? (Aula 39)</h3>
+    <h4>Como aprendemos nas <em>Template Expressions</em>, dentro das chaves <code>{ }</code> do JSX só podemos colocar <strong>expressões que retornam um valor</strong>:</h4>
+    <ul>
+        <li>Um loop <code>for (let i = 0; i &lt; lista.length; i++)</code> é uma declaração imperativa (<em>statement</em>) que não retorna nada &rarr; <strong>causa erro de sintaxe no JSX</strong>.</li>
+        <li>O método <code>lista.forEach(...)</code> percorre o array, mas retorna sempre <code>undefined</code> &rarr; <strong>não renderiza nada na tela</strong>.</li>
+        <li>O método <strong><code>lista.map((item) =&gt; &lt;li key={...}&gt;{item}&lt;/li&gt;)</code></strong> percorre cada elemento do array original, aplica uma transformação e <strong>retorna um novo array contendo os elementos JSX</strong>, que o React sabe desenhar diretamente no DOM!</li>
+    </ul>
+
+    <h3>3.2 O Papel Vital da Propriedade <code>key</code> na Reconciliação (Aula 40)</h3>
+    <h4>Ao renderizar qualquer lista com <code>.map()</code> sem a propriedade <code>key</code>, o React exibe imediatamente um alerta vermelho no console do navegador:</h4>
+    <pre><code>Warning: Each child in a list should have a unique "key" prop.</code></pre>
+
+    <h4><strong>Por que o React exige a propriedade <code>key</code>?</strong></h4>
+    <ol>
+        <li><strong>Identidade Única no Algoritmo de Diffing:</strong> Quando um item é adicionado, removido ou muda de posição na lista, o React compara o Virtual DOM antigo com o novo. A <code>key</code> funciona como o <strong>"CPF" (identificador único e permanente)</strong> de cada item da lista.</li>
+        <li><strong>Cirurgia Precisa no DOM (<code>O(N)</code>):</strong> Com uma <code>key</code> única atrelada ao dado (ex: <code>key={user.id}</code>), se você excluir o primeiro usuário de uma lista de 500 registros, o React identifica instantaneamente pelo ID que apenas o nó <code>id: 1</code> foi removido e <strong>mantém os outros 499 elementos DOM intactos na tela</strong>, sem precisar recriá-los!</li>
+    </ol>
+
+    <h4><strong>As 3 Fontes de <code>key</code> (Da Pior para a Melhor):</strong></h4>
+    <ol>
+        <li><strong>❌ Proibido — Chaves Aleatórias (<code>key={Math.random()}</code>):</strong> Gera uma chave diferente a cada renderização, forçando o React a destruir e recriar toda a lista no DOM a cada clique, destruindo a performance e perdendo o foco de inputs.</li>
+        <li><strong>⚠️ Último Recurso — Índice do Array (<code>key={index}</code> — <code>0, 1, 2...</code>):</strong> O segundo parâmetro do <code>.map((item, index) =&gt; ...)</code> fornece a posição numérica. Se a lista for <strong>100% estática</strong> (nunca muda de ordem, nunca filtra e nunca remove itens), o índice funciona. Mas se um item do topo ou do meio for removido, todos os índices seguintes mudam (<code>1</code> vira <code>0</code>, <code>2</code> vira <code>1</code>), enganando o React e causando bugs visuais graves em estados internos dos itens.</li>
+        <li><strong>✅ Padrão Ouro de Produção — ID Único do Dado (<code>key={user.id}</code>):</strong> Todo registro vindo de uma API ou banco de dados possui um <code>id</code> único (ou <code>sku</code>, <code>cpf</code>, <code>slug</code>). Usar <code>key={user.id}</code> vincula o elemento visual à entidade real, independentemente da posição dela na lista!</li>
+    </ol>
+
+    <h3>3.3 Código Prático Comentado: Renderização de Listas e <code>key</code> (<code>ListRender.jsx</code>)</h3>
+    <pre><code class="language-jsx">// Arquivo: src/components/ListRender.jsx (Aulas 39 e 40)
+import { useState } from 'react';
+
+function ListRender() {
+  // Aula 39: Array simples de strings (sem ID próprio)
+  const [list] = useState(['Matheus', 'Pedro', 'Josias', 'Maria']);
+
+  // Aula 40: Array de objetos estruturados com ID único (Padrão real de APIs e Bancos de Dados)
+  const [users] = useState([
+    { id: 1, name: 'Matheus', age: 31 },
+    { id: 7428, name: 'João', age: 28 },
+    { id: 9912, name: 'Pedro', age: 44 },
+  ]);
+
+  return (
+    &lt;div className="listas-container"&gt;
+      {/* 1. Renderizando array simples usando o índice (i) como fallback */}
+      &lt;h3&gt;Lista Simples de Nomes (Aula 39)&lt;/h3&gt;
+      &lt;ul&gt;
+        {list.map((nome, i) =&gt; (
+          &lt;li key={i}&gt;{nome}&lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+
+      {/* 2. Renderizando array de objetos usando o ID único do registro (user.id) */}
+      &lt;h3&gt;Lista de Usuários com Key Estável (Aula 40 — Recomendado)&lt;/h3&gt;
+      &lt;ul&gt;
+        {users.map((user) =&gt; (
+          &lt;li key={user.id}&gt;
+            &lt;strong&gt;{user.name}&lt;/strong&gt; — {user.age} anos (ID: {user.id})
+          &lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ListRender;</code></pre>
+
+    <h3>3.4 Tabela Comparativa: Estratégias de <code>key</code> em Listas no React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Estratégia de <code>key</code></th>
+                <th>Sintaxe no <code>.map()</code></th>
+                <th>Comportamento ao Remover ou Reordenar Itens</th>
+                <th>Veredito Arquitetural</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Sem <code>key</code></strong></td>
+                <td><code>&lt;li&gt;{user.name}&lt;/li&gt;</code></td>
+                <td>Dispara Warning no console e degrada reconciliação para índice</td>
+                <td><strong>Incorreto</strong> (Nunca omitir a <code>key</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Valor Aleatório no Render</strong></td>
+                <td><code>&lt;li key={Math.random()}&gt;</code></td>
+                <td>Destrói e recria todos os nós DOM em todo render (perde foco e estado)</td>
+                <td><strong>Proibido</strong> (Bug grave de performance)</td>
+            </tr>
+            <tr>
+                <td><strong>Índice do Array (<code>index</code>)</strong></td>
+                <td><code>&lt;li key={i}&gt;</code></td>
+                <td>Se a ordem mudar ou um item for deletado do meio, os índices deslocam e misturam estados</td>
+                <td><strong>Apenas para listas 100% estáticas</strong> que nunca sofrem filtro/exclusão</td>
+            </tr>
+            <tr>
+                <td><strong>ID Único do Objeto (<code>id</code>)</strong></td>
+                <td><code>&lt;li key={user.id}&gt;</code></td>
+                <td>Identidade imutável: o React move ou remove apenas o nó exato no DOM</td>
+                <td><strong>Padrão Oficial de Produção</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react3-previous-state"></span>
+    <h2>4. Previous State: Atualização Funcional Segura (Aula 41)</h2>
+
+    <h4>Sempre que precisamos atualizar um estado cujo <strong>novo valor depende do valor anterior</strong> — por exemplo, remover um item de um array de usuários, adicionar um novo produto ao carrinho ou incrementar um contador — existe uma forma ingênua (sujeita a condições de corrida) e a forma profissional utilizando o <strong>Previous State (<em>Updater Function</em>)</strong>.</h4>
+
+    <h3>4.1 O que é o Previous State (<code>setState((prevState) =&gt; ...)</code>)?</h3>
+    <h4>A função atualizadora retornada pelo <code>useState</code> (como <code>setUsers</code> ou <code>setCount</code>) aceita dois tipos de argumento:</h4>
+    <ol>
+        <li><strong>Valor Direto:</strong> <code>setCount(10)</code> — substitui o estado pelo valor fixo <code>10</code>.</li>
+        <li><strong>Função Atualizadora (<em>Updater Function</em> / Previous State):</strong> <code>setUsers((prevUsers) =&gt; ...)</code> — você passa uma função callback cujo primeiro parâmetro (<code>prevUsers</code>) é preenchido automaticamente pelo React com o <strong>estado mais recente e garantido da fila interna de atualizações</strong>, e o retorno dessa função passa a ser o novo estado!</li>
+    </ol>
+
+    <h4><strong>Por que o Previous State é Indispensável?</strong></h4>
+    <h4>Quando você faz múltiplas atualizações seguidas ou atualiza o estado após operações assíncronas:</h4>
+    <pre><code class="language-jsx">// ❌ PROBLEMA (Lendo a variável 'count' direta do snapshot):
+// Se count vale 0 e você chamar duas vezes no mesmo clique:
+setCount(count + 1); // Lê 0 + 1 -&gt; agenda 1
+setCount(count + 1); // Ainda lê 0 + 1 do snapshot atual -&gt; agenda 1! (Resultado final: 1)
+
+// ✅ SOLUÇÃO COM PREVIOUS STATE (Updater Function):
+setCount((prevCount) =&gt; prevCount + 1); // Recebe 0 -&gt; retorna 1 para a fila
+setCount((prevCount) =&gt; prevCount + 1); // Recebe 1 da fila -&gt; retorna 2! (Resultado final: 2)</code></pre>
+
+    <h3>4.2 Código Prático da Aula 41: Excluindo Registros com <code>prevUsers</code> e <code>.filter()</code></h3>
+    <h4>Na Aula 41, combinamos a renderização de lista (<code>users.map</code>) com uma função <code>deleteRandom</code> que sorteia um ID de <code>0</code> a <code>3</code> e remove o usuário correspondente da lista utilizando o <strong>Previous State (<code>prevUsers</code>)</strong> e o método imutável <strong><code>.filter()</code></strong>:</h4>
+    <pre><code class="language-jsx">// Arquivo: src/components/DeleteRandomUser.jsx (Aula 41 — Previous State)
+import { useState } from 'react';
+
+function DeleteRandomUser() {
+  const [users, setUsers] = useState([
+    { id: 1, name: 'Matheus', age: 31 },
+    { id: 2, name: 'João', age: 28 },
+    { id: 3, name: 'Pedro', age: 44 },
+  ]);
+
+  const deleteRandom = () =&gt; {
+    // Sorteia um número inteiro aleatório entre 0 e 3
+    const randomNumber = Math.floor(Math.random() * 4);
+
+    // AULA 41: Passamos uma função (prevUsers) =&gt; ... para o setUsers!
+    // O React garante que `prevUsers` contém a lista exata mais recente,
+    // e o método `.filter()` retorna um NOVO array contendo apenas os usuários
+    // cujo ID seja diferente do número sorteado.
+    setUsers((prevUsers) =&gt; {
+      console.log('Sorteado ID:', randomNumber, '| Lista antes da exclusão:', prevUsers);
+      return prevUsers.filter((user) =&gt; randomNumber !== user.id);
+    });
+  };
+
+  return (
+    &lt;div className="previous-state-demo"&gt;
+      &lt;h3&gt;Gerenciamento de Lista com Previous State (Aula 41)&lt;/h3&gt;
+      &lt;ul&gt;
+        {users.map((user) =&gt; (
+          &lt;li key={user.id}&gt;
+            ID {user.id}: &lt;strong&gt;{user.name}&lt;/strong&gt; — {user.age} anos
+          &lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+
+      &lt;button onClick={deleteRandom}&gt;
+        Deletar usuário aleatório (Sorteia ID de 0 a 3)
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default DeleteRandomUser;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Regra de Ouro da Imutabilidade em Arrays no Estado:</strong></p>
+        <p>Dentro de <code>setUsers((prevUsers) =&gt; ...)</code>, <strong>jamais utilize métodos que alteram o array original (<em>in-place</em>)</strong> como <code>prevUsers.push(...)</code>, <code>prevUsers.pop()</code>, <code>prevUsers.splice(...)</code> ou <code>prevUsers.sort()</code>! Se você modificar o mesmo array e retorná-lo, o endereço de memória permanece idêntico (<code>prevUsers === nextUsers</code>), e o React <strong>não atualizará a tela</strong>! Utilize sempre métodos que criam e retornam um <strong>novo array</strong>.</p>
+    </div>
+
+    <h3>4.3 Tabela de Referência: Operações Imutáveis em Arrays com Previous State</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Operação Desejada</th>
+                <th>❌ Método Mutável (Proibido no State)</th>
+                <th>✅ Padrão Imutável com Previous State (Recomendado)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Adicionar item ao final</strong></td>
+                <td><code>prev.push(novoItem)</code></td>
+                <td><code>setItems((prev) =&gt; [...prev, novoItem])</code></td>
+            </tr>
+            <tr>
+                <td><strong>Adicionar item no início</strong></td>
+                <td><code>prev.unshift(novoItem)</code></td>
+                <td><code>setItems((prev) =&gt; [novoItem, ...prev])</code></td>
+            </tr>
+            <tr>
+                <td><strong>Remover item por ID</strong></td>
+                <td><code>prev.splice(indice, 1)</code></td>
+                <td><code>setItems((prev) =&gt; prev.filter((item) =&gt; item.id !== idAlvo))</code></td>
+            </tr>
+            <tr>
+                <td><strong>Atualizar 1 item por ID</strong></td>
+                <td><code>prev[i].nome = "Novo"</code></td>
+                <td><code>setItems((prev) =&gt; prev.map((i) =&gt; i.id === idAlvo ? { ...i, nome: "Novo" } : i))</code></td>
+            </tr>
+            <tr>
+                <td><strong>Ordenar a lista</strong></td>
+                <td><code>prev.sort(...)</code></td>
+                <td><code>setItems((prev) =&gt; [...prev].sort(...))</code> <em>(copia com spread antes de ordenar)</em></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react3-condicional"></span>
+    <h2>5. Renderização Condicional e If/Else no JSX (Aulas 42 e 43)</h2>
+
+    <h4>Em interfaces dinâmicas, elementos visuais precisam aparecer, desaparecer ou mudar de formato de acordo com o estado da aplicação (ex: mostrar um spinner enquanto <code>carregando</code> for <code>true</code>, exibir o botão <em>"Painel Admin"</em> apenas se o usuário tiver permissão, ou mostrar uma mensagem de <em>"Lista vazia"</em>). Esse padrão é chamado de <strong>Renderização Condicional</strong>.</h4>
+
+    <h3>5.1 Condicional Simples com Operador Lógico <code>&amp;&amp;</code> (Curto-Circuito — Aula 42)</h3>
+    <h4>Quando você quer decidir apenas entre <strong>"exibir um elemento"</strong> ou <strong>"não exibir nada"</strong> (um <code>if</code> simples, sem <code>else</code>), a forma mais concisa no JSX é utilizar o operador lógico <strong><code>&amp;&amp;</code> (AND)</strong>:</h4>
+    <pre><code class="language-jsx">{condicao &amp;&amp; &lt;p&gt;Este parágrafo só existe no DOM se condicao for true!&lt;/p&gt;}</code></pre>
+
+    <h4><strong>Como funciona no JavaScript?</strong></h4>
+    <ul>
+        <li>Se o lado esquerdo (<code>condicao</code>) for <strong><code>true</code></strong>, o JavaScript avalia e retorna o lado direito (o elemento JSX <code>&lt;p&gt;...&lt;/p&gt;</code>), que é desenhado na tela.</li>
+        <li>Se o lado esquerdo for <strong><code>false</code></strong>, a avaliação para imediatamente por curto-circuito e retorna <code>false</code>. Como o React ignora booleanos (<code>false</code>, <code>null</code>, <code>undefined</code>) na renderização, <strong>absolutamente nada é criado no HTML do navegador</strong> (o elemento nem sequer existe no DOM).</li>
+    </ul>
+
+    <h3>5.2 Condicional Dupla (<code>If / Else</code>) com Operador Ternário <code>? :</code> (Aula 43)</h3>
+    <h4>Como não podemos escrever a instrução <code>if (...) { ... } else { ... }</code> dentro das chaves <code>{ }</code> do JSX, utilizamos a expressão nativa do JavaScript para decisões de dois caminhos: o <strong>Operador Ternário (<code>condicao ? retornoSeVerdadeiro : retornoSeFalso</code>)</strong>:</h4>
+    <pre><code class="language-jsx">{name === 'João' ? (
+  &lt;div&gt;
+    &lt;p&gt;O nome é João!&lt;/p&gt;
+  &lt;/div&gt;
+) : (
+  &lt;div&gt;
+    &lt;p&gt;Nome não encontrado!&lt;/p&gt;
+  &lt;/div&gt;
+)}</code></pre>
+    <ul>
+        <li><strong>Antes da interrogação <code>?</code>:</strong> A expressão booleana que será testada (<code>name === 'João'</code>).</li>
+        <li><strong>Depois da interrogação <code>?</code> (1º bloco):</strong> O JSX que será renderizado se a condição for <strong>verdadeira (<code>true</code>)</strong>.</li>
+        <li><strong>Depois dos dois-pontos <code>:</code> (2º bloco):</strong> O JSX que será renderizado se a condição for <strong>falsa (<code>false</code>)</strong>.</li>
+    </ul>
+
+    <h3>5.3 Código Prático Comentado: <code>&amp;&amp;</code> e Ternário Reativo (<code>ConditionalRender.jsx</code>)</h3>
+    <pre><code class="language-jsx">// Arquivo: src/components/ConditionalRender.jsx (Aulas 42 e 43)
+import { useState } from 'react';
+
+function ConditionalRender() {
+  // Estado booleano para demonstrar condicional simples com &amp;&amp; (Aula 42)
+  const [x] = useState(true);
+
+  // Estado de texto para demonstrar If/Else com Operador Ternário (Aula 43)
+  const [name, setName] = useState('Matheus');
+
+  return (
+    &lt;div className="condicional-container"&gt;
+      {/* AULA 42: Condicional Simples com Curto-Circuito &amp;&amp; */}
+      &lt;h3&gt;1. Isso será exibido? (Operador &amp;amp;&amp;amp;)&lt;/h3&gt;
+      {x &amp;&amp; &lt;p&gt;Se x for true, sim! Este elemento foi montado no DOM.&lt;/p&gt;}
+      {!x &amp;&amp; &lt;p&gt;Agora x é falso!&lt;/p&gt;}
+
+      &lt;hr /&gt;
+
+      {/* AULA 43: If / Else declarativo no JSX com Operador Ternário (? :) */}
+      &lt;h3&gt;2. If Ternário Reativo&lt;/h3&gt;
+      {name === 'João' ? (
+        &lt;div className="alerta-sucesso"&gt;
+          &lt;p&gt;✅ O nome é João! Acesso liberado.&lt;/p&gt;
+        &lt;/div&gt;
+      ) : (
+        &lt;div className="alerta-aviso"&gt;
+          &lt;p&gt;⚠️ Nome João não encontrado! (O nome atual no state é: &lt;strong&gt;{name}&lt;/strong&gt;)&lt;/p&gt;
+        &lt;/div&gt;
+      )}
+
+      {/* Ao clicar, atualiza o state para 'João', re-renderiza e inverte o ramo do ternário! */}
+      &lt;button onClick={() =&gt; setName('João')}&gt;
+        Clique aqui para mudar o nome para João
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ConditionalRender;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ A Armadilha Clássica do Número <code>0</code> com o Operador <code>&amp;&amp;</code>:</strong></p>
+        <p>Nunca coloque um número (como <code>lista.length</code>) diretamente à esquerda do operador <code>&amp;&amp;</code>:</p>
+        <pre><code>{/* ❌ ERRADO: Quando a lista estiver vazia (length === 0), a expressão retorna o número 0,
+    e o React imprimirá o dígito "0" solto e perdido no meio da sua tela! */}
+{usuarios.length &amp;&amp; &lt;ListaUsuarios /&gt;}
+
+{/* ✅ CORRETO: Sempre transforme o lado esquerdo em uma comparação booleana explícita (&gt; 0) */}
+{usuarios.length &gt; 0 &amp;&amp; &lt;ListaUsuarios /&gt;}</code></pre>
+        <p>Isso acontece porque, embora <code>0</code> seja <em>falsy</em> em JavaScript, para o React o número <code>0</code> é um valor numérico válido para exibição (como em <code>&lt;span&gt;Estoque: {0}&lt;/span&gt;</code>), enquanto o booleano <code>false</code> não renderiza nada!</p>
+    </div>
+
+    <h3>5.4 Tabela Comparativa: Técnicas de Renderização Condicional no React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Técnica</th>
+                <th>Sintaxe</th>
+                <th>Quando Usar</th>
+                <th>Comportamento quando Falso</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Curto-Circuito Lógico (<code>&amp;&amp;</code>)</strong></td>
+                <td><code>{isLogged &amp;&amp; &lt;Painel /&gt;}</code></td>
+                <td>Quando há <strong>apenas 1 caminho</strong> (exibir ou ocultar totalmente)</td>
+                <td>Retorna <code>false</code> e não cria nenhum nó no DOM</td>
+            </tr>
+            <tr>
+                <td><strong>Operador Ternário (<code>? :</code>)</strong></td>
+                <td><code>{isLogged ? &lt;Painel /&gt; : &lt;Login /&gt;}</code></td>
+                <td>Quando há <strong>2 caminhos mutuamente exclusivos</strong> (<code>if / else</code>)</td>
+                <td>Renderiza o segundo bloco após os dois-pontos <code>:</code></td>
+            </tr>
+            <tr>
+                <td><strong>Early Return (<code>if</code> antes do JSX)</strong></td>
+                <td><code>if (loading) return &lt;Spinner /&gt;;</code></td>
+                <td>No topo da função do componente para abortar o render principal cedo</td>
+                <td>Retorna o JSX alternativo antes de chegar ao <code>return</code> principal</td>
+            </tr>
+            <tr>
+                <td><strong>Atributo CSS (<code>hidden</code> / <code>display: none</code>)</strong></td>
+                <td><code>&lt;div style={{ display: open ? 'block' : 'none' }}&gt;</code></td>
+                <td>Quando você quer ocultar visualmente <strong>sem desmontar</strong> o elemento do DOM</td>
+                <td>O elemento continua existindo no HTML, apenas invisível</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react3-props-destructuring"></span>
+    <h2>6. Props, Destructuring e Reaproveitamento de Componentes (Aulas 44 a 47)</h2>
+
+    <h4>Para que os componentes sejam verdadeiramente reutilizáveis — como um componente <code>&lt;CarDetails /&gt;</code> capaz de exibir os dados de uma Ferrari, de um Ford ou de 500 carros vindos de uma API — eles não podem ter dados fixos (<em>hardcoded</em>) em seu interior. Eles precisam receber dados externos do seu componente Pai através de <strong>Props (Propriedades)</strong>.</h4>
+
+    <h3>6.1 O que são Props e o Fluxo Unidirecional de Dados (Aula 44)</h3>
+    <ul>
+        <li><strong>Props são como argumentos de função:</strong> Quando o componente Pai escreve <code>&lt;ShowUserName name="Matheus" /&gt;</code>, o React empacota todos os atributos passados na tag em um único <strong>objeto JavaScript chamado <code>props</code></strong> (<code>{ name: "Matheus" }</code>) e o entrega como primeiro parâmetro da função do componente Filho: <code>function ShowUserName(props)</code>.</li>
+        <li><strong>Aceita Qualquer Tipo de Dado JS:</strong> Você pode passar strings (<code>name="Matheus"</code>), números (<code>km={100000}</code>), booleanos (<code>newCar={true}</code>), arrays, objetos, estados (<code>name={userName}</code>) e até funções!</li>
+        <li><strong>Regra da Imutabilidade (Read-Only):</strong> O fluxo de dados no React é <strong>Unidirecional (de Pai para Filho — <em>Top-Down</em>)</strong>. Um componente Filho <strong>nunca pode alterar suas próprias props</strong> (<code>props.name = "Outro"</code> é proibido). As props são somente-leitura.</li>
+    </ul>
+
+    <h3>6.2 Desestruturando Props (<code>Destructuring</code> — Aula 45)</h3>
+    <h4>Em componentes que recebem 4, 5 ou mais propriedades, repetir <code>props.brand</code>, <code>props.km</code>, <code>props.color</code>, <code>props.newCar</code> em todo o JSX torna o código verboso. A prática padrão da indústria é aplicar o <strong>Object Destructuring do ES6</strong> diretamente nos parênteses da função do componente:</h4>
+    <pre><code class="language-jsx">// Em vez de: function CarDetails(props) { return &lt;p&gt;{props.brand}&lt;/p&gt;; }
+// Desestruturamos direto na assinatura (podendo inclusive definir valores padrão!):
+function CarDetails({ brand, km, color, newCar = false }) {
+  return &lt;p&gt;{brand} - {color}&lt;/p&gt;;
+}</code></pre>
+
+    <h3>6.3 Reaproveitamento Manual (Aula 46) e Renderização de Lista com Componente (Aula 47)</h3>
+    <h4>Uma vez que <code>&lt;CarDetails /&gt;</code> está parametrizado via props, podemos reutilizá-lo de duas formas:</h4>
+    <ol>
+        <li><strong>Reaproveitamento Manual (Aula 46):</strong> Instanciar <code>&lt;CarDetails /&gt;</code> várias vezes seguidas passando diferentes combinações de props.</li>
+        <li><strong>Loop de Array de Objetos com Componente (Aula 47):</strong> Combinar o <code>.map()</code> que aprendemos na Aula 40 com o componente <code>&lt;CarDetails /&gt;</code>, transformando uma lista de objetos JSON em uma vitrine completa de componentes!</li>
+    </ol>
+
+    <h3>6.4 Código Prático Completo: <code>ShowUserName.jsx</code>, <code>CarDetails.jsx</code> e Loop no <code>App.jsx</code></h3>
+    <pre><code class="language-jsx">// =========================================================================
+// 1. Arquivo: src/components/ShowUserName.jsx (Aula 44 — Props Básico)
+// =========================================================================
+function ShowUserName(props) {
+  return (
+    &lt;div&gt;
+      &lt;h2&gt;O nome do usuário é: {props.name}&lt;/h2&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ShowUserName;
+
+
+// =========================================================================
+// 2. Arquivo: src/components/CarDetails.jsx (Aulas 45 e 46 — Destructuring)
+// =========================================================================
+function CarDetails({ brand, km, color, newCar = false }) {
+  return (
+    &lt;div className="car-card"&gt;
+      &lt;h3&gt;Detalhes do Carro&lt;/h3&gt;
+      &lt;ul&gt;
+        &lt;li&gt;Marca: &lt;strong&gt;{brand}&lt;/strong&gt;&lt;/li&gt;
+        &lt;li&gt;Quilometragem: {km} km&lt;/li&gt;
+        &lt;li&gt;Cor: {color}&lt;/li&gt;
+      &lt;/ul&gt;
+      {/* Renderização condicional baseada na prop booleana newCar */}
+      {newCar ? (
+        &lt;p className="tag-novo"&gt;✨ Este carro é Novo (Zero KM)!&lt;/p&gt;
+      ) : (
+        &lt;p className="tag-usado"&gt;🚗 Este carro é Seminovo/Usado.&lt;/p&gt;
+      )}
+    &lt;/div&gt;
+  );
+}
+
+export default CarDetails;
+
+
+// =========================================================================
+// 3. Arquivo: src/App.jsx (Aulas 44 a 47 — Integrando Props, Reuso e Map)
+// =========================================================================
+import { useState } from 'react';
+import ShowUserName from './components/ShowUserName';
+import CarDetails from './components/CarDetails';
+
+function App() {
+  const [userName] = useState('Maria');
+
+  // Aula 47: Array de objetos simulando dados vindos de uma API de concessionária
+  const cars = [
+    { id: 1, brand: 'Ferrari', color: 'Amarela', newCar: true, km: 0 },
+    { id: 2, brand: 'KIA', color: 'Branco', newCar: false, km: 34343 },
+    { id: 3, brand: 'Renault', color: 'Azul', newCar: false, km: 234 },
+  ];
+
+  return (
+    &lt;div className="app-container"&gt;
+      {/* Aula 44: Passando um state do Pai como prop para o Filho */}
+      &lt;ShowUserName name={userName} /&gt;
+
+      {/* Aula 45 e 46: Reaproveitamento manual do mesmo componente com dados distintos */}
+      &lt;h2&gt;1. Reaproveitamento Manual de Componentes (Aulas 45 e 46)&lt;/h2&gt;
+      &lt;CarDetails brand="VW" km={100000} color="Azul" newCar={false} /&gt;
+      &lt;CarDetails brand="Ford" km={0} color="Vermelha" newCar={true} /&gt;
+      &lt;CarDetails brand="Fiat" km={4500} color="Branco" newCar={false} /&gt;
+
+      &lt;hr /&gt;
+
+      {/* Aula 47: Loop de array de objetos renderizando o componente CarDetails */}
+      &lt;h2&gt;2. Loop em Lista de Objetos com Componente (Aula 47)&lt;/h2&gt;
+      {cars.map((car) =&gt; (
+        &lt;CarDetails
+          key={car.id}
+          brand={car.brand}
+          color={car.color}
+          km={car.km}
+          newCar={car.newCar}
+        /&gt;
+      ))}
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Duas Armadilhas Fatais ao Passar Props para Componentes:</strong></p>
+        <ol>
+            <li><strong>Passar números ou booleanos entre aspas (<code>km="0"</code> ou <code>newCar="false"</code>):</strong> Tudo o que é passado entre aspas no JSX chega ao componente Filho como uma <strong>string de texto</strong>! Em JavaScript, a string não-vazia <code>"false"</code> é avaliada como <strong><code>true</code> (truthy)</strong> em um <code>if</code> ou ternário — fazendo um carro usado aparecer como carro Zero KM! Sempre passe números, booleanos, variáveis e expressões entre chaves: <code>km={0}</code> e <code>newCar={false}</code>.</li>
+            <li><strong>Colocar a prop <code>key</code> no lugar errado ao usar <code>.map()</code> com componentes:</strong> A propriedade <code>key={car.id}</code> deve ser colocada <strong>diretamente na tag <code>&lt;CarDetails key={car.id} ... /&gt;</code> dentro do <code>.map()</code></strong> do componente Pai, e não na <code>&lt;div&gt;</code> interna lá dentro do arquivo <code>CarDetails.jsx</code>.</li>
+        </ol>
+    </div>
+
+    <h3>6.5 Tabela Comparativa: <code>Props</code> vs. <code>State</code> (<code>useState</code>)</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Dimensão</th>
+                <th><code>Props</code> (Propriedades)</th>
+                <th><code>State</code> (<code>useState</code> — Estado)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Quem é o dono do dado?</strong></td>
+                <td>O <strong>Componente Pai</strong> (que passa o dado para baixo)</td>
+                <td>O <strong>próprio componente</strong> onde o <code>useState</code> foi declarado</td>
+            </tr>
+            <tr>
+                <td><strong>Pode ser alterado pelo componente que o recebe?</strong></td>
+                <td><strong>Não (Imutável / Somente-Leitura)</strong> para o Filho</td>
+                <td><strong>Sim</strong>, através da função atualizadora (<code>setState</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Direção do Fluxo</strong></td>
+                <td>Unidirecional de cima para baixo (Pai &rarr; Filho)</td>
+                <td>Interno ao componente (mas pode ser repassado aos filhos como prop!)</td>
+            </tr>
+            <tr>
+                <td><strong>Analogia em Programação</strong></td>
+                <td>Parâmetros recebidos por uma função: <code>fn(a, b)</code></td>
+                <td>Variáveis privadas declaradas e mantidas dentro do escopo da classe/módulo</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <span class="anchor-h2" id="react3-fragments-statelift"></span>
+    <h2>7. Fragments, Prop <code>children</code>, Função como Prop e State Lift (Aulas 48 a 51)</h2>
+
+    <h4>Nesta seção avançada do Módulo 3, dominamos os quatro padrões de composição e comunicação entre componentes que sustentam qualquer arquitetura profissional em React.</h4>
+
+    <h3>7.1 React Fragments (<code>&lt;&gt; ... &lt;/&gt;</code> — Aula 48)</h3>
+    <h4>Como vimos nas regras do JSX, um componente não pode retornar duas tags irmãs soltas na raiz. Porém, envolver tudo em uma <code>&lt;div&gt;</code> extra (<code>&lt;div&gt;&lt;h2&gt;...&lt;/h2&gt;&lt;h3&gt;...&lt;/h3&gt;&lt;/div&gt;</code>) muitas vezes cria problemas reais:</h4>
+    <ul>
+        <li><strong>Quebra de CSS Flexbox e CSS Grid:</strong> Um container pai com <code>display: flex</code> ou <code>display: grid</code> espera que os itens filhos sejam irmãos diretos; uma <code>&lt;div&gt;</code> intermediária estraga o alinhamento.</li>
+        <li><strong>Invalidação de Semântica HTML:</strong> Dentro de uma <code>&lt;tr&gt;</code> de tabela ou de uma <code>&lt;ul&gt;</code>, inserir uma <code>&lt;div&gt;</code> envolvendo elementos <code>&lt;td&gt;</code> ou <code>&lt;li&gt;</code> produz HTML inválido.</li>
+    </ul>
+
+    <h4><strong>A Solução — React Fragment (<code>&lt;&gt; ... &lt;/&gt;</code>):</strong></h4>
+    <h4>As tags vazias <code>&lt;&gt;</code> e <code>&lt;/&gt;</code> agrupam os elementos no JSX sem criar <strong>absolutamente nenhum elemento extra no DOM real do navegador</strong>!</h4>
+    <pre><code class="language-jsx">// Arquivo: src/components/Fragment.jsx (Aula 48)
+function Fragment({ propFragment }) {
+  // Os elementos h2, h3 e h4 serão injetados diretamente no elemento pai onde &lt;Fragment /&gt; for chamado!
+  return (
+    &lt;&gt;
+      &lt;h2&gt;Primeiro título (sem div extra no DOM!)&lt;/h2&gt;
+      &lt;h3&gt;Segundo título&lt;/h3&gt;
+      &lt;h4&gt;{propFragment}&lt;/h4&gt;
+    &lt;/&gt;
+  );
+}
+
+export default Fragment;</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>💡 Quando usar <code>&lt;React.Fragment key={item.id}&gt;</code> por extenso?</strong> A sintaxe abreviada <code>&lt;&gt;...&lt;/&gt;</code> não aceita atributos. Se você estiver dentro de um <code>.map()</code> e precisar retornar dois elementos irmãos sem <code>&lt;div&gt;</code>, importe <code>{ Fragment } from 'react'</code> e escreva <code>&lt;Fragment key={item.id}&gt;...&lt;/Fragment&gt;</code>.</p>
+    </div>
+
+    <h3>7.2 A Propriedade Especial <code>children</code> (Composição de Containers — Aula 49)</h3>
+    <h4>Como criar um componente de moldura reutilizável — como um <code>&lt;Container&gt;</code>, um <code>&lt;Card&gt;</code>, um <code>&lt;Modal&gt;</code> ou um <code>&lt;Layout&gt;</code> — capaz de abraçar qualquer conteúdo HTML ou outros componentes que você colocar dentro dele?</h4>
+    <h4>Quando você utiliza um componente abrindo e fechando sua tag (<code>&lt;Container&gt; ...conteúdo... &lt;/Container&gt;</code>), o React captura tudo o que foi escrito no meio e entrega automaticamente dentro de uma prop reservada chamada <strong><code>children</code></strong>:</h4>
+    <pre><code class="language-jsx">// Arquivo: src/components/Container.jsx (Aula 49 — Prop children)
+function Container({ children, myValue }) {
+  return (
+    &lt;div className="moldura-container"&gt;
+      &lt;h2&gt;Este é o título fixo do componente Container&lt;/h2&gt;
+
+      {/* Onde {children} for posicionado, o React injetará o conteúdo passado pelo Pai! */}
+      &lt;div className="conteudo-dinamico"&gt;
+        {children}
+      &lt;/div&gt;
+
+      &lt;footer className="rodape-container"&gt;
+        &lt;p&gt;O valor da prop adicional myValue é: &lt;strong&gt;{myValue}&lt;/strong&gt;&lt;/p&gt;
+      &lt;/footer&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Container;
+
+// Como o Pai (App.jsx) utiliza o Container:
+// &lt;Container myValue="testing"&gt;
+//   &lt;p&gt;E este é o conteúdo injetado via prop children!&lt;/p&gt;
+// &lt;/Container&gt;</code></pre>
+
+    <h3>7.3 Função em Prop: Comunicação do Filho para o Pai (Aula 50)</h3>
+    <h4>Sabemos que os dados descem do Pai para o Filho via props. Mas e quando um botão que está <strong>dentro do componente Filho</strong> precisa acionar uma ação ou alterar um estado que vive <strong>no componente Pai</strong>?</h4>
+    <h4>O padrão é simples: em JavaScript, funções são cidadãs de primeira classe. O <strong>Pai cria a função</strong> e passa a <strong>referência dessa função como uma prop</strong> para o Filho. Quando o botão do Filho é clicado, ele executa a função recebida via prop!</h4>
+    <pre><code class="language-jsx">// Arquivo: src/components/ExecuteFunction.jsx (Aula 50 — Função como Prop)
+function ExecuteFunction({ myFunction }) {
+  return (
+    &lt;div&gt;
+      {/* Ao clicar no botão do Filho, ele invoca a função que foi declarada lá no Pai! */}
+      &lt;button onClick={myFunction}&gt;
+        Clique aqui para executar a função do componente Pai!
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ExecuteFunction;
+
+// Lá no App.jsx (Componente Pai):
+// function showMessage() {
+//   console.log("Evento do componente pai executado pelo clique no filho!");
+// }
+// &lt;ExecuteFunction myFunction={showMessage} /&gt;</code></pre>
+
+    <h3>7.4 Elevação de Estado — <em>State Lift</em> (Compartilhando Estado Entre Irmãos — Aula 51)</h3>
+    <h4>Imagine que você tem dois componentes irmãos lado a lado:</h4>
+    <ol>
+        <li><strong><code>&lt;Message /&gt;</code>:</strong> Responsável apenas por <strong>exibir</strong> a mensagem atual na tela.</li>
+        <li><strong><code>&lt;ChangeMessageState /&gt;</code>:</strong> Responsável pelos botões que <strong>alteram</strong> qual é a mensagem ativa.</li>
+    </ol>
+    <h4>Se o <code>useState</code> ficasse preso dentro de <code>&lt;ChangeMessageState /&gt;</code>, o irmão <code>&lt;Message /&gt;</code> nunca teria acesso a ele, pois <strong>componentes irmãos não conseguem passar props diretamente de um para o outro</strong>!</h4>
+
+    <h4><strong>A Solução Arquitetural — <em>State Lift</em> (Elevar o Estado):</strong></h4>
+    <h4>Sempre que dois componentes irmãos precisam compartilhar ou sincronizar o mesmo dado, <strong>elevamos o <code>useState</code> para o componente Pai (ancestral comum mais próximo)</strong>!</h4>
+    <ol>
+        <li>O <strong>Pai (<code>App.jsx</code>)</strong> guarda o estado: <code>const [message, setMessage] = useState('')</code>.</li>
+        <li>O Pai passa o <strong>valor de leitura (<code>msg={message}</code>)</strong> para o irmão consumidor (<code>&lt;Message /&gt;</code>).</li>
+        <li>O Pai passa a <strong>função alteradora (<code>handleMessage={handleMessage}</code>)</strong> para o irmão modificador (<code>&lt;ChangeMessageState /&gt;</code>).</li>
+    </ol>
+
+    <pre><code class="language-jsx">// =========================================================================
+// 1. Irmão Consumidor: src/components/Message.jsx (Aula 51)
+// =========================================================================
+function Message({ msg }) {
+  return (
+    &lt;div className="visor-mensagem"&gt;
+      &lt;p&gt;A mensagem atual é: &lt;strong&gt;{msg || '(Nenhuma mensagem selecionada)'}&lt;/strong&gt;&lt;/p&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Message;
+
+
+// =========================================================================
+// 2. Irmão Modificador: src/components/ChangeMessageState.jsx (Aula 51)
+// =========================================================================
+function ChangeMessageState({ handleMessage }) {
+  const messages = ['Oi', 'Olá', 'Oi, tudo bem?'];
+
+  return (
+    &lt;div className="botoes-mensagem"&gt;
+      {/* Usamos arrow function () =&gt; handleMessage(...) porque estamos passando argumento! */}
+      &lt;button onClick={() =&gt; handleMessage(messages[0])}&gt;1 - Enviar "Oi"&lt;/button&gt;
+      &lt;button onClick={() =&gt; handleMessage(messages[1])}&gt;2 - Enviar "Olá"&lt;/button&gt;
+      &lt;button onClick={() =&gt; handleMessage(messages[2])}&gt;3 - Enviar "Oi, tudo bem?"&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ChangeMessageState;
+
+
+// =========================================================================
+// 3. Componente Pai Orquestrador: src/App.jsx (Coordenando o State Lift)
+// =========================================================================
+import { useState } from 'react';
+import Message from './components/Message';
+import ChangeMessageState from './components/ChangeMessageState';
+
+function ExemploStateLift() {
+  // O estado foi "elevado" (lifted up) para o Pai comum dos dois irmãos!
+  const [message, setMessage] = useState('');
+
+  const handleMessage = (msg) =&gt; {
+    setMessage(msg);
+  };
+
+  return (
+    &lt;section&gt;
+      &lt;h2&gt;Elevação de Estado (State Lift — Aula 51)&lt;/h2&gt;
+      {/* Irmão 1 recebe o dado para exibir */}
+      &lt;Message msg={message} /&gt;
+      {/* Irmão 2 recebe a função para alterar o estado no Pai */}
+      &lt;ChangeMessageState handleMessage={handleMessage} /&gt;
+    &lt;/section&gt;
+  );
+}
+
+export default ExemploStateLift;</code></pre>
+
+    <h3>7.5 Tabela Resumo: Padrões de Composição e Comunicação no React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Padrão Arquitetural</th>
+                <th>Problema que Resolve</th>
+                <th>Como Implementar</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>React Fragment (<code>&lt;&gt;...&lt;/&gt;</code>)</strong></td>
+                <td>Retornar múltiplos elementos irmãos sem poluir o HTML com <code>&lt;div&gt;</code> extras</td>
+                <td>Envolver o retorno com <code>&lt;&gt; ... &lt;/&gt;</code> (ou <code>&lt;Fragment key={id}&gt;</code> em listas)</td>
+            </tr>
+            <tr>
+                <td><strong>Prop <code>children</code></strong></td>
+                <td>Criar componentes de moldura/layout genéricos (<code>Card</code>, <code>Modal</code>, <code>Container</code>)</td>
+                <td>Receber <code>{ children }</code> nas props e renderizar <code>{children}</code> no miolo da moldura</td>
+            </tr>
+            <tr>
+                <td><strong>Função como Prop</strong></td>
+                <td>Permitir que um evento no <strong>Filho</strong> dispare uma ação no <strong>Pai</strong> (Filho &rarr; Pai)</td>
+                <td>O Pai passa <code>minhaFuncao</code> via prop; o Filho aciona no <code>onClick={minhaFuncao}</code></td>
+            </tr>
+            <tr>
+                <td><strong>State Lift (Elevação de Estado)</strong></td>
+                <td>Sincronizar o mesmo estado entre <strong>dois ou mais componentes irmãos</strong></td>
+                <td>Mover o <code>useState</code> para o <strong>Pai comum</strong>; passar o valor para um irmão e o setter para o outro</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <hr>
+
+    <div class="lab-section">
+        <span class="anchor-h2" id="react3-lab"></span>
+        <h2>8. Prática Guiada &amp; Desafios (Tarefas 3 e 4: Criação de App e Desafio <code>UserDetails</code> CNH)</h2>
+
+        <h4>Para consolidar todos os conhecimentos da <strong>Seção 3 (Aulas 34 a 54)</strong>, vamos revisar a estruturação da aplicação prática (<strong>Tarefa 3</strong>) e resolver passo a passo o desafio integrador da seção (<strong>Tarefa 4 — Validação de Habilitação CNH com <code>UserDetails</code></strong>).</h4>
+
+        <h3>8.1 Tarefa 3 — Criação do Novo App e Estruturação de Recursos (Aula 34)</h3>
+        <h4>Ao iniciar o projeto prático da Seção 3 com Vite:</h4>
+        <pre><code># 1. Criação do projeto da Seção 3 com Vite
+npm create vite@latest avancar-em-react -- --template react
+cd avancar-em-react
+npm install
+
+# 2. Estrutura de arquivos de estudo montada ao longo da seção:
+# public/
+# └── img1.jpg                      # Imagem estática acessada via src="/img1.jpg"
+# src/
+# ├── assets/
+# │   └── city.jpg                  # Imagem modular importada via import City from './assets/city.jpg'
+# ├── components/
+# │   ├── ManageData.jsx            # Comparativo let comum vs. useState
+# │   ├── ListRender.jsx            # Renderização com .map(), key e Previous State
+# │   ├── ConditionalRender.jsx     # Operador &amp;&amp; e Operador Ternário (? :)
+# │   ├── ShowUserName.jsx          # Introdução às Props
+# │   ├── CarDetails.jsx            # Destructuring e reaproveitamento de componentes
+# │   ├── Fragment.jsx              # Uso de &lt;&gt; ... &lt;/&gt;
+# │   ├── Container.jsx             # Composição com a prop children
+# │   ├── ExecuteFunction.jsx       # Passagem de função do Pai para o Filho
+# │   ├── Message.jsx               # State Lift (Consumidor)
+# │   ├── ChangeMessageState.jsx    # State Lift (Modificador)
+# │   └── UserDetails.jsx           # Desafio Final da Tarefa 4 (CNH)
+# └── App.jsx</code></pre>
+
+        <h3>8.2 Tarefa 4 — Desafio sobre Componentes, Listas e Renderização Condicional (Aulas 52 e 53)</h3>
+        <h4><strong>Enunciado Oficial do Desafio (Tarefa 4):</strong></h4>
+        <ol>
+            <li>Crie um <strong>array de objetos</strong> composto por <strong>pessoas</strong>, contendo as propriedades <strong><code>id</code></strong>, <strong><code>name</code></strong> (nome), <strong><code>age</code></strong> (idade) e <strong><code>job</code></strong> (profissão), com pelo menos <strong>3 pessoas</strong> (incluindo maiores e menores de 18 anos).</li>
+            <li>Crie um componente chamado <strong><code>UserDetails</code></strong>, onde cada pessoa será exibida.</li>
+            <li>No <code>App.jsx</code>, faça um loop (<code>.map()</code>) no array de pessoas renderizando o componente <code>&lt;UserDetails /&gt;</code> e passando os dados via <strong>props</strong> (não esqueça da prop <code>key</code>!).</li>
+            <li>Dentro de <code>UserDetails</code>, utilize <em>Destructuring</em> para ler as props e implemente uma <strong>renderização condicional</strong> que exibe se o usuário <strong>pode ou não tirar carteira de habilitação (CNH)</strong> caso tenha <strong>18 anos ou mais (<code>age &gt;= 18</code>)</strong>.</li>
+        </ol>
+
+        <h4><strong>Solução Completa e Comentada da Tarefa 4 (<code>UserDetails.jsx</code> e <code>App.jsx</code>):</strong></h4>
+        <pre><code class="language-jsx">// =========================================================================
+// Passo 1: Arquivo src/components/UserDetails.jsx (Aulas 52 e 53)
+// =========================================================================
+function UserDetails({ name, age, job }) {
+  return (
+    &lt;div className="user-card"&gt;
+      &lt;h3&gt;Nome: {name}&lt;/h3&gt;
+      &lt;p&gt;Idade: {age} anos&lt;/p&gt;
+      &lt;p&gt;Profissão: {job}&lt;/p&gt;
+
+      {/* Renderização Condicional (Operador Ternário): verifica se age &gt;= 18 */}
+      {age &gt;= 18 ? (
+        &lt;p className="cnh-aprovada"&gt;
+          ✅ &lt;strong&gt;Pode tirar carteira de habilitação (CNH)!&lt;/strong&gt; (Maior de idade)
+        &lt;/p&gt;
+      ) : (
+        &lt;p className="cnh-negada"&gt;
+          ❌ &lt;strong&gt;Menor de idade:&lt;/strong&gt; Ainda NÃO pode tirar carteira de habilitação.
+        &lt;/p&gt;
+      )}
+    &lt;/div&gt;
+  );
+}
+
+export default UserDetails;</code></pre>
+
+        <pre><code class="language-jsx">// =========================================================================
+// Passo 2: Arquivo src/App.jsx (Integrando a Lista de Pessoas e o Loop .map)
+// =========================================================================
+import UserDetails from './components/UserDetails';
+import './App.css';
+
+function App() {
+  // 1. Array de objetos com pelo menos 3 pessoas (incluindo menor de 18 anos)
+  const users = [
+    { id: 1, name: 'Matheus', job: 'Programador', age: 31 },
+    { id: 2, name: 'Maria', job: 'Advogada', age: 40 },
+    { id: 3, name: 'Josias', job: 'Repórter', age: 66 },
+    { id: 4, name: 'Miguel', job: 'Estudante', age: 16 },
+  ];
+
+  return (
+    &lt;div className="App"&gt;
+      &lt;h1&gt;Desafio Tarefa 4 — Validação de CNH com React&lt;/h1&gt;
+
+      {/* 2. Loop .map() renderizando UserDetails com key única baseada em user.id */}
+      {users.map((user) =&gt; (
+        &lt;UserDetails
+          key={user.id}
+          name={user.name}
+          job={user.job}
+          age={user.age}
+        /&gt;
+      ))}
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>🎯 Checklist de Autoavaliação do Módulo 3 (Conclusão da Seção — Aula 54):</strong></p>
+            <ul>
+                <li>Você sabe explicar por que imagens em <code>src/assets/</code> são importadas com <code>import</code> enquanto imagens em <code>public/</code> são acessadas com <code>src="/..."</code>?</li>
+                <li>Você compreende por que alterar uma variável <code>let</code> não atualiza a tela e como o par <code>[state, setState] = useState(...)</code> mantém a memória entre renderizações?</li>
+                <li>Você sempre coloca <code>key={item.id}</code> no elemento raiz retornado pelo <code>.map()</code> e utiliza <code>setState((prev) =&gt; ...)</code> quando o novo estado depende do anterior?</li>
+                <li>Você domina a diferença entre <code>&amp;&amp;</code> e o operador ternário <code>? :</code>, usa <em>Destructuring</em> nas props, evita <code>&lt;div&gt;</code> desnecessárias com Fragments <code>&lt;&gt;...&lt;/&gt;</code> e sabe elevar o estado (<em>State Lift</em>) para o componente Pai quando dois irmãos precisam compartilhar dados?</li>
+            </ul>
+        </div>
+    </div>
+</section>

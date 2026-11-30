@@ -42,6 +42,9 @@ MODULE_TITLES = {
     # React Frontend Development
     "react-modulo-1": "1. Fundamentos do Ecossistema React",
     "react-modulo-2": "2. Componentes, JSX e Interatividade",
+    "react-modulo-3": "3. Avançando em React: Hooks, Listas e Props",
+    "react-modulo-4": "4. React e CSS: Global, Inline e CSS Modules",
+    "react-modulo-5": "5. Formulários com React: Controlled Inputs",
     # E-commerce LAB (Full-Stack Armazém Paraíba)
     "ecommerce-modulo-1": "1. React 18, Hooks & Componentização para E-commerce",
     "ecommerce-modulo-2": "2. Estado Global (Redux, Saga) & OSF",
