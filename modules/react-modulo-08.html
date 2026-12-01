@@ -1,0 +1,689 @@
+<span class="anchor" id="react-modulo-8"></span>
+<section data-module-id="react-modulo-8">
+    <h1>8. React Router &mdash; Roteamento em SPAs, Rotas Dinâmicas, Nested Routes e Busca</h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. INTRODUÇÃO A SPAs, INSTALAÇÃO E BROWSERROUTER (102-105)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react8-intro-setup"></span>
+    <h2>1. Introdução a SPAs, Instalação e <code>BrowserRouter</code>/<code>Routes</code>/<code>Route</code> (Aulas 102 a 105)</h2>
+    <p>Até o Módulo 7, todas as nossas aplicações React possuíam uma única tela (ou alternavam componentes manualmente por meio de um estado <code>gameStage</code>, como fizemos no <em>Secret Word</em>). Em aplicações web reais &mdash; como um e-commerce, um painel administrativo ou uma rede social &mdash;, os usuários precisam de <strong>URLs reais, compartilháveis e navegáveis pelos botões "Voltar" e "Avançar" do navegador</strong> (<code>/</code>, <code>/about</code>, <code>/products/1</code>, <code>/search?q=camisa</code>).</p>
+    <p>Como o React é uma biblioteca focada exclusivamente na interface (View), ele não traz um roteador embutido. A biblioteca padrão oficial da indústria para gerenciar rotas em aplicações React é o <strong>React Router (<code>react-router-dom</code>)</strong>.</p>
+
+    <h3>1.1 Como Funciona o Roteamento Client-Side em uma SPA? (Aula 102)</h3>
+    <p>Para dominar o React Router, é essencial compreender a diferença arquitetural entre um site tradicional (<strong>MPA &mdash; Multi-Page Application</strong>) e uma <strong>SPA (Single-Page Application)</strong> roteada no cliente:</p>
+    <ul>
+        <li><strong>No Modelo Tradicional (MPA):</strong> Quando o usuário clica em <code>/products/1</code>, o navegador <strong>destrói completamente a página atual</strong>, faz uma requisição HTTP ao servidor pedindo um novo arquivo HTML completo, baixa novamente CSS/JS e reconstrói o DOM do zero (causando o "piscar" branco da tela).</li>
+        <li>
+            <p><strong>Na SPA com React Router (Client-Side Routing):</strong></p>
+            <ol>
+                <li>O servidor entrega apenas <strong>um único <code>index.html</code></strong> na entrada;</li>
+                <li>Quando o usuário navega para <code>/about</code> ou <code>/products/1</code>, o React Router intercepta a navegação e usa a <strong>HTML5 History API nativa do navegador (<code>window.history.pushState</code> e evento <code>popstate</code>)</strong> para atualizar o endereço na barra do browser <strong>sem disparar nenhum recarregamento de página</strong>;</li>
+                <li>O motor do React Router identifica qual componente corresponde à nova URL e troca cirurgicamente apenas a área dinâmica da tela, mantendo intactos a barra de navegação (<code>&lt;Navbar /&gt;</code>), o estado global da aplicação e o histórico de navegação!</li>
+            </ol>
+        </li>
+    </ul>
+
+    <h3>1.2 Instalação e o Alerta Crítico de Compatibilidade do <code>json-server</code> (Aulas 103 e 104)</h3>
+    <p>Neste módulo, integramos o <strong>React Router (<code>react-router-dom</code> v6+)</strong> diretamente com a nossa API Fake do Módulo 7 (<code>json-server</code>) e o Custom Hook <code>useFetch</code>.</p>
+    <pre><code class="language-bash"># 1. Criação do projeto com Vite
+npm create vite@latest react-router-estudo -- --template react
+cd react-router-estudo
+
+# 2. Instalação do React Router DOM e da versão estável compatível do json-server
+npm install react-router-dom json-server@0.17.4</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Crítica da Aula 103 (Versão do <code>json-server</code> na Busca <code>?q=</code>):</strong></p>
+        <p>As versões mais recentes do <code>json-server</code> (<code>v1.0.0-alpha</code> / <code>beta</code>) removeram o suporte ao parâmetro de busca global por texto <code>?q=termo</code> (usado na Aula 113 em <code>GET /products?q=camisa</code>). Se você rodar apenas <code>npm install json-server</code> sem fixar a versão, a página de busca retornará <strong>todos os produtos sem filtrar nada</strong>! <strong>Fixe sempre a versão estável <code>json-server@0.17.4</code></strong> para garantir compatibilidade 100% com filtros <code>?q=</code> e a flag <code>--watch</code>.</p>
+    </div>
+
+    <h3>1.3 Organização de Pastas (<code>src/pages/</code> vs. <code>src/components/</code>) e Anatomia de <code>&lt;BrowserRouter&gt;</code>, <code>&lt;Routes&gt;</code> e <code>&lt;Route&gt;</code> (Aula 105)</h3>
+    <p>A partir do momento em que a aplicação possui múltiplas rotas, adotamos a separação arquitetural de diretórios padrão de mercado:</p>
+    <ul>
+        <li><strong><code>src/pages/</code></strong>: Guarda os componentes que representam <strong>telas inteiras associadas a uma rota</strong> (<code>Home.jsx</code>, <code>About.jsx</code>, <code>Product.jsx</code>, <code>Info.jsx</code>, <code>Search.jsx</code>, <code>NotFound.jsx</code>).</li>
+        <li><strong><code>src/components/</code></strong>: Guarda blocos reutilizáveis de interface ou elementos fixos de layout (<code>Navbar.jsx</code>, <code>SearchForm.jsx</code>, <code>Footer.jsx</code>).</li>
+        <li><strong><code>src/hooks/</code></strong>: Guarda Custom Hooks compartilhados entre páginas (<code>useFetch.js</code>).</li>
+    </ul>
+
+    <h4>A Tríade Fundamental do React Router v6+:</h4>
+    <ol>
+        <li><strong><code>&lt;BrowserRouter&gt;</code>:</strong> É o provedor de contexto raiz que sincroniza sua aplicação React com a barra de endereços do navegador (<code>window.location</code> e History API).</li>
+        <li><strong><code>&lt;Routes&gt;</code>:</strong> Container que analisa a URL atual e escolhe <strong>exatamente uma única <code>&lt;Route&gt;</code></strong> (a mais específica, usando algoritmo inteligente de ranking) para renderizar. <em>(Substituiu o antigo <code>&lt;Switch&gt;</code> do v5).</em></li>
+        <li><strong><code>&lt;Route path="..." element={&lt;Componente /&gt;} /&gt;</code>:</strong> Define o mapeamento entre o caminho da URL (<code>path</code>) e o elemento JSX (<code>element</code>) que será montado quando a URL coincidir.</li>
+    </ol>
+
+    <pre><code class="language-jsx">// Arquivo: src/App.jsx (Configuração Base — Aula 105)
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import './App.css';
+
+// Importação das Páginas (src/pages/)
+import Home from './pages/Home';
+import About from './pages/About';
+
+function App() {
+  return (
+    &lt;div className="App"&gt;
+      {/* Elementos fora de &lt;BrowserRouter&gt; aparecem em todas as páginas, mas NÃO podem usar hooks do Router */}
+      &lt;h1&gt;React Router — Loja SPA&lt;/h1&gt;
+
+      &lt;BrowserRouter&gt;
+        {/* Tudo o que fica dentro de &lt;BrowserRouter&gt; e fora de &lt;Routes&gt; (como Navbar e SearchForm)
+            permanece fixo em todas as telas E tem acesso ao contexto de roteamento! */}
+        &lt;Routes&gt;
+          &lt;Route path="/" element={&lt;Home /&gt;} /&gt;
+          &lt;Route path="/about" element={&lt;About /&gt;} /&gt;
+        &lt;/Routes&gt;
+      &lt;/BrowserRouter&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+    <h3>1.4 Tabela Comparativa: Site Tradicional (MPA) vs. SPA com React Router v6+</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Arquitetural</th>
+                <th>Site Tradicional (MPA com <code>&lt;a href&gt;</code>)</th>
+                <th>SPA com React Router v6+ (<code>&lt;BrowserRouter&gt;</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Troca de Página</strong></td>
+                <td>Recarrega o documento HTML inteiro do servidor</td>
+                <td>Troca apenas o componente dentro de <code>&lt;Routes&gt;</code> via JS</td>
+            </tr>
+            <tr>
+                <td><strong>Velocidade Percebida</strong></td>
+                <td>Lenta ("piscar" branco + re-download de scripts/fontes)</td>
+                <td><strong>Instantânea</strong> (transição fluida sem reload)</td>
+            </tr>
+            <tr>
+                <td><strong>Preservação de Estado</strong></td>
+                <td>Todo estado JavaScript em memória é apagado ao navegar</td>
+                <td>Estados de layout (<code>Navbar</code>), contextos e dados em memória são preservados</td>
+            </tr>
+            <tr>
+                <td><strong>API Subjacente</strong></td>
+                <td>Navegação padrão do browser (HTTP GET de página)</td>
+                <td>HTML5 History API (<code>pushState</code> / <code>popstate</code>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Erro Clássico de Hierarquia do <code>&lt;BrowserRouter&gt;</code>:</strong></p>
+        <p>Se você colocar um componente que usa <code>&lt;Link&gt;</code>, <code>&lt;NavLink&gt;</code> ou <code>useNavigate()</code> (como a <code>&lt;Navbar /&gt;</code> ou o <code>&lt;SearchForm /&gt;</code>) <strong>fora (acima) da tag <code>&lt;BrowserRouter&gt;</code></strong>, o React lançará imediatamente o erro fatal: <code>useNavigate() may be used only in the context of a &lt;Router&gt; component</code>! Todo elemento que interage com rotas deve estar <strong>dentro</strong> de <code>&lt;BrowserRouter&gt;</code>.</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. NAVEGAÇÃO DECLARATIVA COM LINK E NAVLINK (106 E 112)     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react8-link-navlink"></span>
+    <h2>2. Navegação Declarativa com <code>Link</code> e Estado Ativo com <code>NavLink</code> (Aulas 106 e 112)</h2>
+    <p>Com as rotas <code>/</code> e <code>/about</code> configuradas, precisamos oferecer uma barra de navegação (<code>&lt;Navbar /&gt;</code>) para que o usuário transite entre as telas sem digitar URLs na mão.</p>
+
+    <h3>2.1 Por Que Nunca Usar <code>&lt;a href="/about"&gt;</code> para Rotas Internas? (<code>&lt;Link&gt;</code> &mdash; Aula 106)</h3>
+    <p>Se você criar um menu com a tag HTML comum <code>&lt;a href="/about"&gt;Sobre&lt;/a&gt;</code>, clicar nele ordenará ao navegador que faça um <strong>Full Page Reload</strong>, jogando fora todo o benefício da SPA e reiniciando seus estados!</p>
+    <p>Para navegar entre rotas internas da aplicação, usamos o componente <strong><code>&lt;Link to="/about"&gt;Sobre&lt;/Link&gt;</code></strong> do <code>react-router-dom</code>:</p>
+    <ul>
+        <li>No HTML final renderizado, o <code>&lt;Link&gt;</code> gera uma tag <code>&lt;a&gt;</code> 100% semântica e acessível (permitindo clique com o botão direito, <em>"Abrir em nova guia"</em> com <code>Ctrl+Click</code> e rastreamento por mecanismos de busca);</li>
+        <li>Porém, no clique esquerdo comum, ele executa internamente <code>e.preventDefault()</code>, atualiza a URL pela History API e avisa o <code>&lt;Routes&gt;</code> para trocar a tela instantaneamente!</li>
+    </ul>
+
+    <h3>2.2 Destacando a Página Atual com <code>&lt;NavLink&gt;</code> e <code>isActive</code> (Aula 112)</h3>
+    <p>Em barras de navegação profissionais, o usuário precisa saber visualmente <strong>em qual página ele está agora</strong> (ex: o link da aba ativa fica com fundo preto e texto branco). Enquanto o <code>&lt;Link&gt;</code> comum não sabe se sua rota está ativa, o componente <strong><code>&lt;NavLink&gt;</code></strong> foi criado especificamente para menus de navegação:</p>
+    <ol>
+        <li>
+            <p><strong>Injeção Automática da Classe <code>.active</code> (Padrão do React Router v6+):</strong></p>
+            <ul>
+                <li>Sempre que a URL atual do navegador corresponde ao atributo <code>to</code> de um <code>&lt;NavLink&gt;</code>, o React Router adiciona automaticamente <code>class="active"</code> e <code>aria-current="page"</code> (excelente para acessibilidade!) à tag <code>&lt;a&gt;</code> renderizada. Basta estilizar <code>.active</code> no seu <code>Navbar.css</code>!</li>
+            </ul>
+        </li>
+        <li>
+            <p><strong>Customização Avançada com Callback <code>({ isActive }) =&gt; ...</code>:</strong></p>
+            <ul>
+                <li>Se você estiver usando <strong>CSS Modules</strong> (<code>styles.ativo</code>) ou nomes de classes específicos, a prop <code>className</code> do <code>&lt;NavLink&gt;</code> aceita uma função que recebe o objeto <code>{ isActive }</code> como parâmetro:</li>
+            </ul>
+            <pre><code class="language-jsx">&lt;NavLink
+  to="/about"
+  className={({ isActive }) =&gt; (isActive ? 'esta-ativo' : 'nao-ativo')}
+&gt;
+  Sobre
+&lt;/NavLink&gt;</code></pre>
+        </li>
+    </ol>
+
+    <h3>2.3 Código Prático Comentado: Barra de Navegação Reativa (<code>Navbar.css</code> e <code>Navbar.jsx</code>)</h3>
+    <pre><code class="language-css">/* Arquivo: src/components/Navbar.css (Aulas 106 e 112) */
+nav {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+nav a {
+  margin: 0 10px;
+  padding: 6px 14px;
+  text-decoration: none;
+  color: #1e293b;
+  font-weight: 600;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+}
+
+nav a:hover {
+  color: #64748b;
+  background-color: #f1f5f9;
+}
+
+/* Aula 112: Classe .active adicionada automaticamente pelo &lt;NavLink&gt; quando a rota corresponde */
+nav a.active {
+  background-color: #000000;
+  color: #ffffff;
+}</code></pre>
+
+    <pre><code class="language-jsx">// Arquivo: src/components/Navbar.jsx (Aulas 106 e 112)
+import { NavLink } from 'react-router-dom';
+import './Navbar.css';
+
+function Navbar() {
+  return (
+    &lt;nav aria-label="Navegação Principal"&gt;
+      {/* Na Aula 106 começamos com &lt;Link to="/"&gt;; na Aula 112 evoluímos para &lt;NavLink&gt; */}
+      {/* A prop `end` garante que "/" só fique ativo na Home exata e não em sub-rotas */}
+      &lt;NavLink to="/" end&gt;
+        Home
+      &lt;/NavLink&gt;
+      &lt;NavLink to="/about"&gt;Sobre&lt;/NavLink&gt;
+    &lt;/nav&gt;
+  );
+}
+
+export default Navbar;</code></pre>
+
+    <h3>2.4 Tabela Comparativa: <code>&lt;a href&gt;</code> vs. <code>&lt;Link&gt;</code> vs. <code>&lt;NavLink&gt;</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Tag / Componente</th>
+                <th>Recarrega a Página?</th>
+                <th>Sabe se a Rota Está Ativa (<code>isActive</code>)?</th>
+                <th>Quando Utilizar?</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>&lt;a href="https://..."&gt;</code></strong></td>
+                <td><strong>Sim</strong> (Full Page Reload)</td>
+                <td>❌ Não</td>
+                <td><strong>Apenas para links externos</strong> (redes sociais, sites de terceiros, download de PDFs)</td>
+            </tr>
+            <tr>
+                <td><strong><code>&lt;Link to="/products/1"&gt;</code></strong></td>
+                <td><strong>Não</strong> (SPA instantânea)</td>
+                <td>❌ Não</td>
+                <td><strong>Links internos dentro do conteúdo</strong> (botão "Detalhes" num card, link "Voltar para Home")</td>
+            </tr>
+            <tr>
+                <td><strong><code>&lt;NavLink to="/about"&gt;</code></strong></td>
+                <td><strong>Não</strong> (SPA instantânea)</td>
+                <td><strong>✅ Sim</strong> (adiciona <code>.active</code> + <code>aria-current="page"</code>)</td>
+                <td><strong>Menus, Navbars, Sidebars e Abas</strong> onde o item ativo precisa de destaque visual</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. ROTAS DINÂMICAS COM useParams (AULAS 107 A 109)          -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react8-rotas-dinamicas"></span>
+    <h2>3. Rotas Dinâmicas com <code>useParams</code> e Carregamento de Dados Individuais (Aulas 107 a 109)</h2>
+    <p>Em um catálogo com 500 produtos, obviamente não criaremos 500 rotas fixas (<code>/products/1</code>, <code>/products/2</code>, ..., <code>/products/500</code>). Em vez disso, criamos uma única <strong>Rota Dinâmica</strong> parametrizada que captura o ID diretamente da URL e busca na API apenas os dados daquele produto específico!</p>
+
+    <h3>3.1 Carregando a Vitrine na <code>&lt;Home /&gt;</code> e Gerando Links Dinâmicos (Aula 107)</h3>
+    <p>Reaproveitamos o Custom Hook <code>useFetch</code> construído no Módulo 7 para listar os produtos na página <code>Home.jsx</code>. Para cada item retornado pelo <code>.map()</code>, renderizamos um <code>&lt;Link&gt;</code> usando <em>Template String</em> apontando para a rota do respectivo ID (<code>/products/${item.id}</code>):</p>
+
+    <pre><code class="language-jsx">// Arquivo: src/pages/Home.jsx (Aulas 107 e 108)
+import { Link } from 'react-router-dom';
+import { useFetch } from '../hooks/useFetch';
+import './Home.css';
+
+function Home() {
+  const url = 'http://localhost:3000/products';
+  const { data: items, loading, error } = useFetch(url);
+
+  return (
+    &lt;div&gt;
+      &lt;h1&gt;Produtos em Destaque&lt;/h1&gt;
+
+      {error &amp;&amp; &lt;p className="error"&gt;{error}&lt;/p&gt;}
+      {loading &amp;&amp; &lt;p&gt;Carregando catálogo...&lt;/p&gt;}
+
+      &lt;ul className="products"&gt;
+        {items &amp;&amp;
+          items.map((item) =&gt; (
+            &lt;li key={item.id}&gt;
+              &lt;h2&gt;{item.name}&lt;/h2&gt;
+              &lt;p&gt;R$: {item.price}&lt;/p&gt;
+              {/* Link dinâmico enviando o ID real do produto na URL */}
+              &lt;Link to={`/products/${item.id}`}&gt;Detalhes&lt;/Link&gt;
+            &lt;/li&gt;
+          ))}
+      &lt;/ul&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Home;</code></pre>
+
+    <h3>3.2 Declarando o Parâmetro <code>:id</code> e Extraindo com <code>useParams()</code> (Aulas 108 e 109)</h3>
+    <p>O mecanismo de rotas dinâmicas funciona em <strong>três passos sincronizados</strong>:</p>
+    <ol>
+        <li>
+            <p><strong>Na declaração da <code>&lt;Route&gt;</code> (em <code>App.jsx</code>):</strong> Colocamos dois-pontos (<code>:</code>) antes do nome do segmento dinâmico:</p>
+            <pre><code class="language-jsx">&lt;Route path="/products/:id" element={&lt;Product /&gt;} /&gt;</code></pre>
+            <p>O <code>:id</code> atua como um espaço reservado (<em>placeholder</em>): qualquer URL como <code>/products/1</code>, <code>/products/2</code> ou <code>/products/abc-99</code> será roteada para o componente <code>&lt;Product /&gt;</code>.</p>
+        </li>
+        <li><strong>Na leitura com <code>useParams()</code> (em <code>src/pages/Product.jsx</code>):</strong> O Hook <strong><code>useParams()</code></strong> devolve um objeto contendo todos os segmentos dinâmicos extraídos da URL atual como <strong>strings</strong>. Se a rota declarou <code>:id</code>, desestruturamos <strong><code>const { id } = useParams()</code></strong>.</li>
+        <li><strong>Na requisição individual com <code>useFetch</code> (Aula 109):</strong> Montamos a URL individual da API REST (<code>http://localhost:3000/products/${id}</code>) e passamos para o <code>useFetch(url)</code>:</li>
+    </ol>
+
+    <pre><code class="language-jsx">// Arquivo: src/pages/Product.jsx (Aulas 108, 109 e 110)
+import { Link, useParams } from 'react-router-dom';
+import { useFetch } from '../hooks/useFetch';
+
+function Product() {
+  // 1. Aula 108: Resgata o parâmetro :id da URL atual (sempre vem como string!)
+  const { id } = useParams();
+
+  // 2. Aula 109: Busca na API exclusivamente o objeto do produto com este ID
+  const url = `http://localhost:3000/products/${id}`;
+  const { data: product, loading, error } = useFetch(url);
+
+  return (
+    &lt;section className="product-detail"&gt;
+      &lt;p&gt;ID do produto na URL: &lt;strong&gt;{id}&lt;/strong&gt;&lt;/p&gt;
+
+      {error &amp;&amp; &lt;p&gt;Ocorreu um erro ao carregar o produto...&lt;/p&gt;}
+      {loading &amp;&amp; &lt;p&gt;Carregando detalhes do produto...&lt;/p&gt;}
+
+      {product &amp;&amp; (
+        &lt;div className="product-card-detail"&gt;
+          &lt;h1&gt;{product.name}&lt;/h1&gt;
+          &lt;p className="product-price"&gt;R$ {product.price}&lt;/p&gt;
+
+          {/* 3. Aula 110: Link para a Nested Route (Rota Aninhada de Mais Informações) */}
+          &lt;Link to={`/products/${product.id}/info`}&gt;Mais informações&lt;/Link&gt;
+        &lt;/div&gt;
+      )}
+    &lt;/section&gt;
+  );
+}
+
+export default Product;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Duas Armadilhas Comuns ao Usar <code>useParams()</code>:</strong></p>
+        <ol>
+            <li><strong>Nome diferente entre a <code>&lt;Route&gt;</code> e o <code>useParams()</code>:</strong> Se na rota você escreveu <code>path="/products/:id"</code>, mas no componente tentou desestruturar <code>const { productId } = useParams()</code>, o valor virá <code>undefined</code>! Os nomes devem ser <strong>exatamente iguais</strong>.</li>
+            <li><strong>Esquecer <code>url</code> nas dependências do <code>useEffect</code> dentro do <code>useFetch</code>:</strong> Se o usuário navegar de <code>/products/1</code> diretamente para <code>/products/2</code>, o componente <code>&lt;Product /&gt;</code> continua montado e apenas o <code>id</code> (e portanto a <code>url</code>) muda. Garanta que o seu <code>useFetch.js</code> tenha <code>[url, callFetch]</code> nas dependências do <code>useEffect</code> para refazer a busca automaticamente!</li>
+        </ol>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. NESTED ROUTES, OUTLET E PÁGINA 404 (AULAS 110 E 111)     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react8-nested-404"></span>
+    <h2>4. Nested Routes, <code>&lt;Outlet /&gt;</code> e Página 404 / No Match (Aulas 110 e 111)</h2>
+    <p>Em aplicações reais, muitas rotas são sub-recursos de uma entidade maior (por exemplo: <code>/products/1/info</code>, <code>/products/1/reviews</code> ou <code>/dashboard/settings</code>), e toda aplicação precisa lidar graciosamente com URLs digitadas incorretamente pelos usuários.</p>
+
+    <h3>4.1 Nested Routes (Rotas Aninhadas) &mdash; Abordagem Plana (Aula 110) vs. Layout Compartilhado com <code>&lt;Outlet /&gt;</code></h3>
+    <p>No React Router v6+, existem <strong>duas formas</strong> de estruturar rotas aninhadas, dependendo se você deseja substituir a tela inteira ou manter o componente pai visível como moldura:</p>
+
+    <h4>Forma 1 &mdash; Rota Aninhada de Tela Completa (Aula 110: <code>/products/:id/info</code>)</h4>
+    <p>Quando clicar em <em>"Mais informações"</em> dentro de <code>/products/1</code> deve levar o usuário para uma nova tela dedicada <code>src/pages/Info.jsx</code>:</p>
+    <ul>
+        <li>No <code>App.jsx</code>, declaramos <code>&lt;Route path="/products/:id/info" element={&lt;Info /&gt;} /&gt;</code>.</li>
+        <li>Dentro de <code>Info.jsx</code>, continuamos tendo acesso ao mesmo parâmetro dinâmico via <code>const { id } = useParams()</code>!</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Arquivo: src/pages/Info.jsx (Aula 110)
+import { Link, useParams } from 'react-router-dom';
+
+function Info() {
+  const { id } = useParams();
+
+  return (
+    &lt;div&gt;
+      &lt;h1&gt;Mais informações sobre o produto: {id}&lt;/h1&gt;
+      &lt;p&gt;Especificações técnicas, garantia estendida e ficha detalhada do item #{id}.&lt;/p&gt;
+      &lt;Link to={`/products/${id}`}&gt;Voltar para o produto&lt;/Link&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Info;</code></pre>
+
+    <h4>Forma 2 &mdash; Nested Routes Hierárquicas com <code>&lt;Outlet /&gt;</code> (Padrão Avançado de Layout do React Router v6+)</h4>
+    <p>E se você quiser que a <strong>página do Produto (<code>/products/:id</code>) permaneça fixa no topo</strong> enquanto as sub-rotas (<code>/products/:id/info</code> e <code>/products/:id/reviews</code>) sejam renderizadas <strong>dentro</strong> dela, como abas de conteúdo?</p>
+    <ul>
+        <li>Basta aninhar as tags <code>&lt;Route&gt;</code> filhas dentro da <code>&lt;Route&gt;</code> pai e posicionar o componente <strong><code>&lt;Outlet /&gt;</code></strong> onde o conteúdo filho deve aparecer:</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Exemplo Avançado com &lt;Outlet /&gt; (Layout Compartilhado entre Pai e Sub-rotas)
+import { Routes, Route, Outlet, Link } from 'react-router-dom';
+
+// No App.jsx:
+&lt;Routes&gt;
+  &lt;Route path="/products/:id" element={&lt;ProductLayout /&gt;}&gt;
+    {/* Sub-rota filha renderizada dentro do &lt;Outlet /&gt; do ProductLayout! */}
+    &lt;Route path="info" element={&lt;Info /&gt;} /&gt;
+  &lt;/Route&gt;
+&lt;/Routes&gt;
+
+// No componente pai ProductLayout.jsx:
+function ProductLayout() {
+  return (
+    &lt;div className="product-shell"&gt;
+      &lt;h1&gt;Cabeçalho Fixo do Produto&lt;/h1&gt;
+      &lt;nav&gt;
+        &lt;Link to="info"&gt;Ver Ficha Técnica (Abre no Outlet abaixo)&lt;/Link&gt;
+      &lt;/nav&gt;
+      {/* O &lt;Outlet /&gt; é o "espaço reservado" onde a &lt;Route&gt; filha ativa será renderizada! */}
+      &lt;Outlet /&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <h3>4.2 Página 404 (No Match Route) com Wildcard <code>path="*"</code> (Aula 111)</h3>
+    <p>Se um usuário acessar <code>/produtos-promocao-inexistente</code>, sem uma rota de captura o React Router exibe uma área em branco e imprime <code>No routes matched location</code> no console.</p>
+    <p>Para tratar qualquer endereço inválido de forma elegante, declaramos a <strong>No Match Route (Rota Coringa)</strong> usando o asterisco <strong><code>path="*"</code></strong> dentro de <code>&lt;Routes&gt;</code>:</p>
+
+    <pre><code class="language-jsx">// No App.jsx:
+&lt;Route path="*" element={&lt;NotFound /&gt;} /&gt;</code></pre>
+
+    <pre><code class="language-jsx">// Arquivo: src/pages/NotFound.jsx (Aula 111)
+import { Link } from 'react-router-dom';
+
+function NotFound() {
+  return (
+    &lt;div className="not-found-page"&gt;
+      &lt;h1&gt;404&lt;/h1&gt;
+      &lt;p&gt;Ops! Não há nada por aqui =)&lt;/p&gt;
+      &lt;Link to="/"&gt;Voltar para a página inicial&lt;/Link&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default NotFound;</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>💡 Por Que a Ordem das Rotas Não Quebra Mais o <code>path="*"</code> no React Router v6+?</strong></p>
+        <p>No antigo React Router v5, se você colocasse uma rota genérica antes de uma específica, a genérica "engolia" a específica. A partir do <strong>React Router v6+</strong>, o componente <code>&lt;Routes&gt;</code> utiliza um <strong>algoritmo de pontuação (Route Ranking)</strong>: rotas estáticas (<code>/about</code>) têm prioridade maior que dinâmicas (<code>/products/:id</code>), que têm prioridade maior que o wildcard (<code>*</code>). Ainda assim, manter <code>&lt;Route path="*" /&gt;</code> na <strong>última linha</strong> de <code>&lt;Routes&gt;</code> é uma excelente convenção de legibilidade para a equipe!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. SEARCH PARAMS, useNavigate E <Navigate /> (113 E 114)    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react8-search-redirect"></span>
+    <h2>5. Parâmetros de Busca com <code>useSearchParams</code>, <code>useNavigate</code> e <code>&lt;Navigate /&gt;</code> (Aulas 113 e 114)</h2>
+    <p>Em um e-commerce real, o usuário precisa pesquisar produtos na barra de busca global (gerando URLs compartilháveis como <code>/search?q=camisa</code>) e ser redirecionado sem erros caso acesse URLs antigas da loja.</p>
+
+    <h3>5.1 Fluxo Completo de Busca: <code>useNavigate()</code> + <code>useSearchParams()</code> (Aula 113)</h3>
+    <p>O sistema de busca conecta dois componentes totalmente desacoplados usando a própria <strong>URL (Query String)</strong> como canal de comunicação:</p>
+    <ol>
+        <li>
+            <p><strong>Passo 1 &mdash; Navegação Programática com <code>useNavigate()</code> (<code>src/components/SearchForm.jsx</code>):</strong></p>
+            <ul>
+                <li>Diferente do <code>&lt;Link&gt;</code> (que exige um clique direto em uma âncora), quando precisamos redirecionar o usuário <strong>como resultado de um código JavaScript</strong> (após submeter um formulário, após fazer login ou após finalizar um pedido), utilizamos o Hook <strong><code>const navigate = useNavigate()</code></strong>.</li>
+                <li>No <code>handleSubmit</code>, executamos <code>navigate('/search?q=' + query)</code>.</li>
+            </ul>
+        </li>
+        <li>
+            <p><strong>Passo 2 &mdash; Leitura da Query String com <code>useSearchParams()</code> (<code>src/pages/Search.jsx</code>):</strong></p>
+            <ul>
+                <li>Na página <code>/search</code>, o Hook <strong><code>const [searchParams] = useSearchParams()</code></strong> encapsula a API nativa <code>URLSearchParams</code> do navegador, lendo tudo o que aparece depois da interrogação (<code>?q=camisa</code>).</li>
+                <li>Podemos ler um parâmetro isolado com <code>searchParams.get('q')</code> (ex: <code>"camisa"</code>) ou concatenar <code>searchParams</code> diretamente na URL da API do <code>json-server@0.17.4</code>:</li>
+            </ul>
+            <pre><code class="language-javascript">const url = 'http://localhost:3000/products?' + searchParams;
+// Gera: "http://localhost:3000/products?q=camisa"</code></pre>
+            <ul>
+                <li>Ao passar essa <code>url</code> para o nosso <code>useFetch(url)</code>, cada nova pesquisa feita na barra superior altera a URL &rarr; altera <code>searchParams</code> &rarr; dispara automaticamente um novo <code>GET</code> filtrado na API!</li>
+            </ul>
+        </li>
+    </ol>
+
+    <pre><code class="language-jsx">// 1. Arquivo: src/components/SearchForm.jsx (Aula 113 — Navegação Programática)
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+
+function SearchForm() {
+  // Hook para redirecionar via código JavaScript (dentro de handlers/efeitos)
+  const navigate = useNavigate();
+  const [query, setQuery] = useState('');
+
+  const handleSubmit = (e) =&gt; {
+    e.preventDefault();
+    if (!query.trim()) return;
+
+    // Redireciona o usuário para /search?q=&lt;termo digitado&gt;
+    navigate('/search?q=' + encodeURIComponent(query.trim()));
+  };
+
+  return (
+    &lt;form onSubmit={handleSubmit} className="search-form"&gt;
+      &lt;input
+        type="text"
+        placeholder="Buscar produto pelo nome..."
+        value={query}
+        onChange={(e) =&gt; setQuery(e.target.value)}
+      /&gt;
+      &lt;input type="submit" value="Buscar" /&gt;
+    &lt;/form&gt;
+  );
+}
+
+export default SearchForm;</code></pre>
+
+    <pre><code class="language-jsx">// 2. Arquivo: src/pages/Search.jsx (Aula 113 — Lendo Query Params da URL)
+import { Link, useSearchParams } from 'react-router-dom';
+import { useFetch } from '../hooks/useFetch';
+
+function Search() {
+  // Lê os parâmetros da Query String (ex: ?q=camisa)
+  const [searchParams] = useSearchParams();
+  const termoBuscado = searchParams.get('q');
+
+  // Requer json-server@0.17.4 para filtrar corretamente via ?q=
+  const url = 'http://localhost:3000/products?' + searchParams;
+  const { data: items, loading, error } = useFetch(url);
+
+  return (
+    &lt;div&gt;
+      &lt;h1&gt;Resultados disponíveis para: "{termoBuscado}"&lt;/h1&gt;
+
+      {loading &amp;&amp; &lt;p&gt;Buscando produtos...&lt;/p&gt;}
+      {error &amp;&amp; &lt;p&gt;{error}&lt;/p&gt;}
+
+      {items &amp;&amp; items.length === 0 &amp;&amp; (
+        &lt;p&gt;Nenhum produto encontrado para este termo.&lt;/p&gt;
+      )}
+
+      &lt;ul className="products"&gt;
+        {items &amp;&amp;
+          items.map((item) =&gt; (
+            &lt;li key={item.id}&gt;
+              &lt;h2&gt;{item.name}&lt;/h2&gt;
+              &lt;p&gt;R$: {item.price}&lt;/p&gt;
+              &lt;Link to={`/products/${item.id}`}&gt;Detalhes&lt;/Link&gt;
+            &lt;/li&gt;
+          ))}
+      &lt;/ul&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Search;</code></pre>
+
+    <h3>5.2 Redirecionamento Declarativo com <code>&lt;Navigate /&gt;</code> (Aula 114)</h3>
+    <p>Imagine que a empresa mudou o endereço da página institucional de <code>/company</code> para <code>/about</code>, mas dezenas de e-mails e links externos ainda apontam para <code>/company</code>. Para redirecionar automaticamente qualquer visitante sem cair na página 404, declaramos uma <code>&lt;Route&gt;</code> apontando para o componente <strong><code>&lt;Navigate /&gt;</code></strong> (que substituiu o antigo <code>&lt;Redirect /&gt;</code> do React Router v5):</p>
+
+    <pre><code class="language-jsx">{/* Aula 114: Redireciona /company para /about automaticamente */}
+{/* A prop booleana `replace` substitui /company no histórico do browser,
+    evitando que o botão "Voltar" prenda o usuário num loop de redirecionamento! */}
+&lt;Route path="/company" element={&lt;Navigate to="/about" replace /&gt;} /&gt;</code></pre>
+
+    <h3>5.3 Tabela Comparativa: Formas de Navegação e Redirecionamento no React Router v6+</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Recurso</th>
+                <th>Tipo</th>
+                <th>Quando Utilizar?</th>
+                <th>Exemplo</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>&lt;Link to="..." /&gt;</code></strong></td>
+                <td>Declarativo (JSX)</td>
+                <td>Links comuns clicáveis pelo usuário</td>
+                <td><code>&lt;Link to="/products/1"&gt;Detalhes&lt;/Link&gt;</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>&lt;NavLink to="..." /&gt;</code></strong></td>
+                <td>Declarativo (JSX)</td>
+                <td>Links de menu que precisam de destaque visual ativo</td>
+                <td><code>&lt;NavLink to="/about"&gt;Sobre&lt;/NavLink&gt;</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>useNavigate()</code></strong></td>
+                <td>Imperativo (Hook JS)</td>
+                <td>Redirecionar após submit de busca, login ou ação JS</td>
+                <td><code>navigate('/search?q=' + query)</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>&lt;Navigate to="..." replace /&gt;</code></strong></td>
+                <td>Declarativo (JSX)</td>
+                <td>Redirecionar URLs legadas ou bloquear rotas protegidas</td>
+                <td><code>&lt;Route path="/company" element={&lt;Navigate to="/about" replace /&gt;} /&gt;</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 6. LABORATÓRIO PRÁTICO — TAREFA 7 (AULA 115)                -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react8-lab"></span>
+    <div class="lab-section">
+        <h2>6. Laboratório Prático Guiado &mdash; Tarefa 7: Mini Loja Multi-Páginas com React Router</h2>
+        <p>Para consolidar 100% da <strong>Seção 8 (Aulas 102 a 115)</strong> e concluir a <strong>Tarefa 7</strong>, vamos montar a estrutura completa e integrada do nosso aplicativo de catálogo roteado conectando <code>BrowserRouter</code>, <code>Navbar</code> com <code>&lt;NavLink&gt;</code>, <code>SearchForm</code> com <code>useNavigate</code>, rotas estáticas, rota dinâmica (<code>/products/:id</code>), rota aninhada (<code>/products/:id/info</code>), busca (<code>/search</code>), redirecionamento (<code>/company</code> &rarr; <code>/about</code>) e página 404 (<code>path="*"</code>).</p>
+
+        <h3>6.1 Requisitos do Laboratório Prático (Tarefa 7)</h3>
+        <ol>
+            <li>Configurar o projeto com <code>react-router-dom</code> e <strong><code>json-server@0.17.4</code></strong> servindo o arquivo <code>data/db.json</code> na porta <code>3000</code>.</li>
+            <li>Configurar a <code>&lt;Navbar /&gt;</code> com <code>&lt;NavLink&gt;</code> e o <code>&lt;SearchForm /&gt;</code> <strong>dentro de <code>&lt;BrowserRouter&gt;</code></strong> e acima de <code>&lt;Routes&gt;</code>.</li>
+            <li>
+                <p>Implementar as rotas:</p>
+                <ul>
+                    <li><code>/</code> &rarr; <code>&lt;Home /&gt;</code> (listagem via <code>useFetch</code> com links para <code>/products/:id</code>);</li>
+                    <li><code>/about</code> &rarr; <code>&lt;About /&gt;</code>;</li>
+                    <li><code>/products/:id</code> &rarr; <code>&lt;Product /&gt;</code> (carregamento individual via <code>useParams</code> + <code>useFetch</code>);</li>
+                    <li><code>/products/:id/info</code> &rarr; <code>&lt;Info /&gt;</code> (rota aninhada);</li>
+                    <li><code>/search</code> &rarr; <code>&lt;Search /&gt;</code> (filtro na API via <code>useSearchParams</code>);</li>
+                    <li><code>/company</code> &rarr; <code>&lt;Navigate to="/about" replace /&gt;</code> (redirecionamento de rota legada);</li>
+                    <li><code>*</code> &rarr; <code>&lt;NotFound /&gt;</code> (página 404).</li>
+                </ul>
+            </li>
+        </ol>
+
+        <h3>6.2 Código Completo Integrado do <code>src/App.jsx</code> (Consolidação da Seção 8)</h3>
+        <pre><code class="language-jsx">// Arquivo: src/App.jsx (Consolidação Completa do Módulo 8 — React Router v6+)
+import './App.css';
+
+// 1. Importação dos componentes centrais do React Router v6+
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+
+// 2. Componentes fixos de layout (exibidos em todas as rotas)
+import Navbar from './components/Navbar';
+import SearchForm from './components/SearchForm';
+
+// 3. Páginas roteadas (src/pages/)
+import Home from './pages/Home';
+import About from './pages/About';
+import Product from './pages/Product';
+import Info from './pages/Info';
+import Search from './pages/Search';
+import NotFound from './pages/NotFound';
+
+function App() {
+  return (
+    &lt;div className="App"&gt;
+      &lt;h1&gt;React Router — Catálogo SPA&lt;/h1&gt;
+
+      &lt;BrowserRouter&gt;
+        {/* Aulas 106 e 112: Barra de navegação com &lt;NavLink&gt; dentro do BrowserRouter */}
+        &lt;Navbar /&gt;
+
+        {/* Aula 113: Barra de busca global usando useNavigate() */}
+        &lt;SearchForm /&gt;
+
+        &lt;Routes&gt;
+          {/* Aula 105: Rotas estáticas principais */}
+          &lt;Route path="/" element={&lt;Home /&gt;} /&gt;
+          &lt;Route path="/about" element={&lt;About /&gt;} /&gt;
+
+          {/* Aula 110: Nested Route (Mais informações do produto) */}
+          &lt;Route path="/products/:id/info" element={&lt;Info /&gt;} /&gt;
+
+          {/* Aulas 108 e 109: Rota Dinâmica de Produto Individual */}
+          &lt;Route path="/products/:id" element={&lt;Product /&gt;} /&gt;
+
+          {/* Aula 113: Página de Resultados de Busca (?q=termo) */}
+          &lt;Route path="/search" element={&lt;Search /&gt;} /&gt;
+
+          {/* Aula 114: Redirect declarativo de URL antiga para nova */}
+          &lt;Route path="/company" element={&lt;Navigate to="/about" replace /&gt;} /&gt;
+
+          {/* Aula 111: Página 404 (No Match Route) para qualquer endereço inexistente */}
+          &lt;Route path="*" element={&lt;NotFound /&gt;} /&gt;
+        &lt;/Routes&gt;
+      &lt;/BrowserRouter&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+        <h3>6.3 Roteiro de Verificação (Testando Cada Funcionalidade no Navegador)</h3>
+        <ol>
+            <li>
+                <p><strong>Suba os dois serviços em terminais separados:</strong></p>
+                <ul>
+                    <li>Terminal 1: <code>npm run server</code> (<code>json-server@0.17.4</code> na porta <code>3000</code>);</li>
+                    <li>Terminal 2: <code>npm run dev</code> (Vite/React na porta <code>5173</code>).</li>
+                </ul>
+            </li>
+            <li><strong>Teste o <code>&lt;NavLink&gt;</code>:</strong> Clique entre <em>Home</em> e <em>Sobre</em> e verifique no DevTools que a página <strong>não recarrega</strong> e que a classe <code>.active</code> alterna automaticamente.</li>
+            <li><strong>Teste Rota Dinâmica e Nested Route:</strong> Na Home, clique em <em>"Detalhes"</em> de um produto (<code>/products/1</code>), confirme que apenas os dados do produto <code>1</code> são buscados na aba <em>Network</em> e depois clique em <em>"Mais informações"</em> (<code>/products/1/info</code>).</li>
+            <li><strong>Teste Search Params:</strong> Digite <code>"Camisa"</code> na barra superior e aperte <code>Enter</code>. Verifique a URL <code>/search?q=Camisa</code> e a filtragem real retornada pelo <code>json-server@0.17.4</code>.</li>
+            <li><strong>Teste Redirect e 404:</strong> Digite <code>/company</code> na barra de endereços e confirme o redirecionamento imediato para <code>/about</code>. Depois digite <code>/rota-maluca</code> e confirme a renderização amigável da página <code>&lt;NotFound /&gt;</code>.</li>
+        </ol>
+
+        <div class="callout-dica">
+            <p><strong>🎯 Checklist de Autoavaliação do Módulo 8 (Conclusão da Seção &mdash; Aula 115):</strong></p>
+            <ul>
+                <li>Você entende por que <code>&lt;Navbar /&gt;</code> e <code>&lt;SearchForm /&gt;</code> devem estar <strong>dentro</strong> de <code>&lt;BrowserRouter&gt;</code>, mesmo ficando fora de <code>&lt;Routes&gt;</code>?</li>
+                <li>Você sabe a diferença entre <code>&lt;Link&gt;</code> (navegação comum) e <code>&lt;NavLink&gt;</code> (classe <code>.active</code> automática e callback <code>isActive</code>)?</li>
+                <li>Você domina a criação de rotas dinâmicas (<code>path="/products/:id"</code>) e a extração do valor via <code>const { id } = useParams()</code>?</li>
+                <li>Você sabe quando usar rotas aninhadas com <code>&lt;Outlet /&gt;</code> e como capturar qualquer URL inexistente com <code>&lt;Route path="*" element={&lt;NotFound /&gt;} /&gt;</code>?</li>
+                <li>Você domina a combinação de <code>useNavigate()</code> (para redirecionar programaticamente para <code>/search?q=...</code>), <code>useSearchParams()</code> (para ler a query string) e <code>&lt;Navigate to="..." replace /&gt;</code>?</li>
+            </ul>
+        </div>
+    </div>
+</section>

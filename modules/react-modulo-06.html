@@ -1,0 +1,847 @@
+<span class="anchor" id="react-modulo-6"></span>
+<section data-module-id="react-modulo-6">
+    <h1>6. Projeto Secret Word &mdash; Máquina de Estados, <code>useRef</code> e Efeitos Reativos</h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. ARQUITETURA DO JOGO E MÁQUINA DE ESTÁGIOS (AULAS 74-79)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react6-arquitetura-stages"></span>
+    <h2>1. Arquitetura do Jogo e Máquina de Estágios (Aulas 74 a 79)</h2>
+    <p>O <strong>Projeto Secret Word</strong> (inspirado nos clássicos jogos de adivinhação de palavras como <em>Roda a Roda</em> e <em>Jogo da Forca</em>) é o primeiro grande marco prático da nossa trilha React Frontend. Ele foi desenhado para integrar em uma única aplicação real todos os fundamentos estudados nos Módulos 1 a 5 &mdash; <strong>Componentização, Props, State Lift, Listas com <code>.map()</code>, Renderização Condicional, CSS e Controlled Inputs</strong> &mdash; além de introduzir três novos Hooks fundamentais do React: <strong><code>useRef</code></strong>, <strong><code>useEffect</code></strong> e <strong><code>useCallback</code></strong>.</p>
+
+    <h3>1.1 Visão Geral da Arquitetura: Elevação de Estado (State Lift) no <code>App.jsx</code></h3>
+    <p>Em um jogo dividido em três telas distintas &mdash; <strong>Tela Inicial (<code>&lt;StartScreen /&gt;</code>)</strong>, <strong>Tela de Partida (<code>&lt;Game /&gt;</code>)</strong> e <strong>Tela de Fim de Jogo (<code>&lt;GameOver /&gt;</code>)</strong> &mdash; surge a primeira decisão de engenharia: <em>onde os estados da partida (pontuação, tentativas restantes, palavra sorteada e letras tentadas) devem morar?</em></p>
+    <p>Se guardássemos a pontuação (<code>score</code>) dentro do componente <code>&lt;Game /&gt;</code>, no momento em que o jogador perdesse todas as tentativas e o componente <code>&lt;Game /&gt;</code> fosse desmontado para dar lugar ao <code>&lt;GameOver /&gt;</code>, <strong>a pontuação seria destruída junto com o componente!</strong></p>
+    <p>Por isso, aplicamos o padrão de <strong>Elevação de Estado (<em>State Lift</em>)</strong>:</p>
+    <ul>
+        <li>O componente raiz <strong><code>App.jsx</code></strong> atua como o <strong>Orquestrador Central (State Owner)</strong> de todo o jogo;</li>
+        <li>Os componentes filhos (<code>&lt;StartScreen /&gt;</code>, <code>&lt;Game /&gt;</code> e <code>&lt;GameOver /&gt;</code>) permanecem enxutos e focados na apresentação e captura de eventos, recebendo os dados e as funções de transição (<code>startGame</code>, <code>verifyLetter</code>, <code>retry</code>) via <strong>Props</strong>!</li>
+    </ul>
+
+    <h3>1.2 A Máquina de Estados Finita (<code>stages</code>) para Controle de Telas (Aulas 77 a 79)</h3>
+    <p>Quando construímos fluxos multi-etapas dentro de uma mesma página (como um jogo, um quiz interativo ou um checkout em 3 passos) sem mudar a URL do navegador, controlamos qual tela está ativa através de uma <strong>Máquina de Estados Finita (<em>Finite State Machine</em>)</strong>:</p>
+    <pre><code class="language-jsx">// Os 3 estágios possíveis do ciclo de vida do jogo (Aula 77)
+const stages = [
+  { id: 1, name: 'start' },
+  { id: 2, name: 'game' },
+  { id: 3, name: 'end' },
+];</code></pre>
+    <p>O estado <code>const [gameStage, setGameStage] = useState(stages[0].name)</code> inicia sempre em <code>'start'</code>. No retorno JSX do <code>App.jsx</code>, utilizamos a <strong>renderização condicional com curto-circuito (<code>&amp;&amp;</code>)</strong> para exibir exclusivamente o componente do estágio atual:</p>
+    <ul>
+        <li>Quando <code>gameStage === 'start'</code> &rarr; Renderiza <code>&lt;StartScreen startGame={startGame} /&gt;</code>;</li>
+        <li>Quando o jogador clica em <em>"Começar o jogo"</em>, a função <code>startGame()</code> muda o estado para <code>'game'</code> &rarr; <code>&lt;StartScreen /&gt;</code> sai do DOM e <code>&lt;Game /&gt;</code> entra;</li>
+        <li>Quando as tentativas chegam a <code>0</code>, o jogo muda o estado para <code>'end'</code> &rarr; <code>&lt;Game /&gt;</code> sai do DOM e <code>&lt;GameOver retry={retry} score={score} /&gt;</code> exibe o placar final!</li>
+    </ul>
+
+    <h3>1.3 Estrutura de Arquivos, Dados (<code>words.js</code>) e Estilização Base (Aulas 75 e 76)</h3>
+    <pre><code class="language-text">secret-word/
+└── src/
+    ├── data/
+    │   └── words.js                 # Dicionário de categorias e palavras secretas (Aula 75)
+    ├── components/
+    │   ├── StartScreen.jsx          # Tela 1: Boas-vindas e botão de início (Aula 76)
+    │   ├── StartScreen.css
+    │   ├── Game.jsx                 # Tela 2: Quadro da palavra, input de letra e placar (Aulas 81-84)
+    │   ├── Game.css
+    │   ├── GameOver.jsx             # Tela 3: Placar final e botão de reiniciar (Aula 86)
+    │   └── GameOver.css
+    ├── App.jsx                      # Máquina de estágios e estados globais da partida (Aulas 77-88)
+    ├── App.css
+    └── index.css                    # Gradiente azul escuro global e estilo padrão dos botões</code></pre>
+
+    <pre><code class="language-javascript">// 1. Arquivo: src/data/words.js (Aula 75 — Base de Categorias e Palavras)
+export const wordsList = {
+  carro: ['Motor', 'Porta', 'Capô', 'Pneu', 'Antena'],
+  fruta: ['Banana', 'Maçã', 'Pêra', 'Mamão', 'Laranja'],
+  corpo: ['Braço', 'Perna', 'Cérebro', 'Pescoço', 'Olhos'],
+  computador: ['Mouse', 'Teclado', 'Monitor', 'Gabinete'],
+  programação: ['Linguagem', 'Framework', 'JavaScript', 'React'],
+  alimento: ['Arroz', 'Feijão', 'Carne', 'Leite', 'Ovo'],
+};</code></pre>
+
+    <pre><code class="language-css">/* 2. Arquivo: src/index.css (Aula 75 — Identidade Visual Global do Secret Word) */
+html,
+body {
+  height: 100%;
+}
+
+body {
+  font-family: Helvetica, Arial, sans-serif;
+  margin: 0;
+  padding: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(9, 35, 175, 1) 0%,
+    rgba(0, 0, 0, 1) 100%
+  );
+  color: #ffffff;
+}
+
+button {
+  background: #1646a0;
+  color: #ffffff;
+  padding: 0 45px;
+  border: 2px solid #ffffff;
+  border-radius: 25px;
+  height: 50px;
+  text-transform: uppercase;
+  font-weight: bold;
+  font-size: 1.2em;
+  cursor: pointer;
+  transition: 0.4s;
+}
+
+button:hover {
+  background-color: #0923af;
+}</code></pre>
+
+    <pre><code class="language-jsx">// 3. Arquivo: src/components/StartScreen.jsx (Aula 76)
+import './StartScreen.css';
+
+function StartScreen({ startGame }) {
+  return (
+    &lt;div className="start"&gt;
+      &lt;h1&gt;Secret Word&lt;/h1&gt;
+      &lt;p&gt;Clique no botão abaixo para começar a jogar&lt;/p&gt;
+      {/* Aciona a função startGame recebida via prop do App.jsx */}
+      &lt;button onClick={startGame}&gt;Começar o jogo&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default StartScreen;</code></pre>
+
+    <h3>1.4 Tabela da Máquina de Estágios do Projeto Secret Word</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Estágio (<code>gameStage</code>)</th>
+                <th>Componente Renderizado</th>
+                <th>Ação que Dispara a Saída deste Estágio</th>
+                <th>Próximo Estágio de Destino</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>'start'</code></strong> (<code>stages[0].name</code>)</td>
+                <td><code>&lt;StartScreen /&gt;</code></td>
+                <td>Clique no botão <em>"Começar o jogo"</em> &rarr; executa <code>startGame()</code></td>
+                <td><strong><code>'game'</code></strong></td>
+            </tr>
+            <tr>
+                <td><strong><code>'game'</code></strong> (<code>stages[1].name</code>)</td>
+                <td><code>&lt;Game /&gt;</code></td>
+                <td><strong>Vitória:</strong> Acertar todas as letras &rarr; soma <code>+100 pts</code> e sorteia nova palavra<br><strong>Derrota:</strong> <code>guesses &lt;= 0</code> detectado pelo <code>useEffect</code></td>
+                <td>Permanece em <strong><code>'game'</code></strong> (nova rodada) ou vai para <strong><code>'end'</code></strong> (se <code>guesses &lt;= 0</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>'end'</code></strong> (<code>stages[2].name</code>)</td>
+                <td><code>&lt;GameOver /&gt;</code></td>
+                <td>Clique no botão <em>"Resetar jogo"</em> &rarr; executa <code>retry()</code> (zera <code>score</code> e restaura <code>guesses = 3</code>)</td>
+                <td><strong><code>'start'</code></strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. SORTEIO ALEATÓRIO E NORMALIZAÇÃO (AULA 80)               -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react6-sorteio-palavras"></span>
+    <h2>2. Sorteio Aleatório de Categoria/Palavra e Normalização (Aula 80)</h2>
+    <p>Quando o jogador clica em <em>"Começar o jogo"</em>, o <code>App.jsx</code> precisa realizar duas operações algorítmicas antes de abrir a tela <code>&lt;Game /&gt;</code>:</p>
+    <ol>
+        <li><strong>Sortear aleatoriamente uma categoria</strong> do objeto <code>wordsList</code> e, dentro dela, <strong>sortear uma palavra</strong>;</li>
+        <li><strong>Fatiar e normalizar a palavra sorteada</strong> em um array de letras minúsculas individuais (<code>['r', 'e', 'a', 'c', 't']</code>).</li>
+    </ol>
+
+    <h3>2.1 Como Sortear Chaves de um Objeto JavaScript (<code>Object.keys</code> + <code>Math.random</code>)</h3>
+    <p>Diferente de um array comum, um objeto JavaScript (<code>{ carro: [...], fruta: [...] }</code>) não possui índice numérico <code>words[0]</code> nem propriedade <code>.length</code>. Por isso, o algoritmo de sorteio da função <code>pickWordAndCategory()</code> segue <strong>3 passos</strong>:</p>
+    <ol>
+        <li>
+            <p><strong>Passo 1 &mdash; Extrair as chaves como um Array (<code>Object.keys</code>):</strong></p>
+            <ul>
+                <li><code>const categories = Object.keys(words);</code></li>
+                <li>Isso transforma as chaves do objeto no array <code>['carro', 'fruta', 'corpo', 'computador', 'programação', 'alimento']</code>.</li>
+            </ul>
+        </li>
+        <li>
+            <p><strong>Passo 2 &mdash; Sortear o índice da Categoria (<code>Math.floor</code> + <code>Math.random</code>):</strong></p>
+            <ul>
+                <li><code>Math.random()</code> retorna um número decimal pseudoaleatório entre <code>0</code> (inclusivo) e <code>1</code> (exclusivo) &mdash; ex: <code>0.4281...</code>.</li>
+                <li>Multiplicamos pelo tamanho do array (<code>categories.length</code>, que é <code>6</code>), obtendo um decimal entre <code>0</code> e <code>5.999...</code>.</li>
+                <li>Aplicamos <code>Math.floor(...)</code> para arredondar para baixo, garantindo um índice inteiro exato entre <strong><code>0</code> e <code>5</code></strong>:</li>
+            </ul>
+            <pre><code class="language-javascript">const category = categories[Math.floor(Math.random() * categories.length)];</code></pre>
+        </li>
+        <li>
+            <p><strong>Passo 3 &mdash; Sortear a Palavra dentro do Array da Categoria:</strong></p>
+            <ul>
+                <li>Agora que temos a chave <code>category</code> (ex: <code>'programação'</code>), acessamos o array <code>words[category]</code> e aplicamos a mesma fórmula de índice aleatório:</li>
+            </ul>
+            <pre><code class="language-javascript">const word = words[category][Math.floor(Math.random() * words[category].length)];</code></pre>
+        </li>
+    </ol>
+
+    <h3>2.2 Decomposição (<code>.split('')</code>) e Normalização Case-Insensitive (<code>.toLowerCase()</code>)</h3>
+    <p>Por que não podemos guardar a palavra <code>"React"</code> como uma string pura ou apenas fazer <code>"React".split('')</code>?</p>
+    <ul>
+        <li>No dicionário <code>wordsList</code>, todas as palavras começam com <strong>letra maiúscula</strong> (<code>"Banana"</code>, <code>"React"</code>, <code>"JavaScript"</code>).</li>
+        <li>Se fizermos apenas <code>"React".split('')</code>, teremos o array <code>['R', 'e', 'a', 'c', 't']</code>.</li>
+        <li>Como em JavaScript a comparação de strings diferencia maiúsculas de minúsculas (<code>'r' === 'R'</code> é <strong><code>false</code></strong>!), quando o jogador digitasse <code>'r'</code> minúsculo no teclado, o jogo diria que a letra não existe na palavra!</li>
+        <li><strong>A Solução de Normalização:</strong> Logo após fatiar a palavra com <code>word.split('')</code>, encadeamos <code>.map((l) =&gt; l.toLowerCase())</code> para converter <strong>100% das letras para minúsculas</strong>:</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Aula 80: Sorteio, decomposição e normalização dentro do App.jsx
+const pickWordAndCategory = () =&gt; {
+  // 1. Extrai todas as categorias (chaves do objeto words)
+  const categories = Object.keys(words);
+
+  // 2. Sorteia uma categoria aleatória
+  const category =
+    categories[Math.floor(Math.random() * Object.keys(categories).length)];
+
+  // 3. Sorteia uma palavra aleatória dentro da categoria sorteada
+  const word =
+    words[category][Math.floor(Math.random() * words[category].length)];
+
+  return { word, category };
+};
+
+const startGame = () =&gt; {
+  // Sorteia a palavra e a categoria da rodada
+  const { word, category } = pickWordAndCategory();
+
+  // Transforma a string "Banana" no array ['B', 'a', 'n', 'a', 'n', 'a']
+  let wordLetters = word.split('');
+
+  // Normaliza todas as letras para minúsculas: ['b', 'a', 'n', 'a', 'n', 'a']
+  wordLetters = wordLetters.map((l) =&gt; l.toLowerCase());
+
+  // Popula os states da rodada e muda o estágio para 'game'
+  setPickedWord(word);
+  setPickedCategory(category);
+  setLetters(wordLetters);
+  setGameStage(stages[1].name);
+};</code></pre>
+
+    <h3>2.3 Tabela Passo a Passo: Transformação de Dados no Início da Partida</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Etapa do Pipeline</th>
+                <th>Método Executado</th>
+                <th>Exemplo de Saída em Memória</th>
+                <th>Por Que é Necessário?</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>1. Extração de Categorias</strong></td>
+                <td><code>Object.keys(words)</code></td>
+                <td><code>['carro', 'fruta', ..., 'programação']</code></td>
+                <td>Permite indexar as chaves do objeto numericamente</td>
+            </tr>
+            <tr>
+                <td><strong>2. Sorteio de Palavra</strong></td>
+                <td><code>words[category][Math.floor(...)]</code></td>
+                <td><code>"JavaScript"</code></td>
+                <td>Seleciona o desafio aleatório da rodada</td>
+            </tr>
+            <tr>
+                <td><strong>3. Fatiamento em Caracteres</strong></td>
+                <td><code>word.split('')</code></td>
+                <td><code>['J', 'a', 'v', 'a', 'S', 'c', 'r', 'i', 'p', 't']</code></td>
+                <td>Permite iterar letra por letra com <code>.map()</code> para desenhar os quadrados</td>
+            </tr>
+            <tr>
+                <td><strong>4. Normalização Minúscula</strong></td>
+                <td><code>.map((l) =&gt; l.toLowerCase())</code></td>
+                <td><code>['j', 'a', 'v', 'a', 's', 'c', 'r', 'i', 'p', 't']</code></td>
+                <td>Garante comparação <em>case-insensitive</em> quando o jogador digitar <code>'j'</code> ou <code>'s'</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. COMPONENTE GAME, CSS E CONSUMO DE STATES (AULAS 81-83)   -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react6-componente-game"></span>
+    <h2>3. Estruturação do Componente <code>Game</code>, CSS e Consumo de States (Aulas 81 a 83)</h2>
+    <p>Com a palavra sorteada e fatiada no array <code>letters</code>, construímos a tela principal da partida (<code>src/components/Game.jsx</code> e <code>Game.css</code>). Nela, precisamos resolver um desafio visual importante: <strong>como desenhar os quadrados brancos da palavra secreta revelando apenas as letras que o jogador já acertou, mantendo as demais em segredo?</strong></p>
+
+    <h3>3.1 Os Estados da Partida Passados como Props para <code>&lt;Game /&gt;</code> (Aula 82)</h3>
+    <p>No <code>App.jsx</code>, declaramos quatro novos estados que controlam a evolução da rodada e os repassamos ao <code>&lt;Game /&gt;</code>:</p>
+    <ul>
+        <li><strong><code>guessedLetters</code> (<code>useState([])</code>)</strong>: Array contendo as letras certas que o jogador já descobriu (ex: <code>['a', 'n']</code>).</li>
+        <li><strong><code>wrongLetters</code> (<code>useState([])</code>)</strong>: Array contendo as letras erradas já tentadas pelo jogador (ex: <code>['x', 'z']</code>).</li>
+        <li><strong><code>guesses</code> (<code>useState(3)</code>)</strong>: Quantidade de vidas/tentativas restantes (começa em <code>3</code>).</li>
+        <li><strong><code>score</code> (<code>useState(0)</code>)</strong>: Pontuação acumulada pelo jogador ao longo das palavras acertadas.</li>
+    </ul>
+
+    <h3>3.2 Lógica de Revelação Condicional no Quadro de Letras (Aula 83)</h3>
+    <p>Dentro da <code>&lt;div className="wordContainer"&gt;</code>, fazemos um <code>.map((letter, i) =&gt; ...)</code> percorrendo o array <code>letters</code> da palavra sorteada (ex: <code>['b', 'a', 'n', 'a', 'n', 'a']</code>). Para cada posição <code>i</code>, aplicamos um <strong>operador ternário</strong> com o método <code>Array.prototype.includes()</code>:</p>
+
+    <pre><code class="language-jsx">{letters.map((letter, i) =&gt;
+  guessedLetters.includes(letter) ? (
+    &lt;span key={i} className="letter"&gt;
+      {letter}
+    &lt;/span&gt;
+  ) : (
+    &lt;span key={i} className="blankSquare"&gt;&lt;/span&gt;
+  )
+)}</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>🔒 Segurança Arquitetural Contra Trapaça no DOM (Inspect Element):</strong></p>
+        <p>Observe como o ramo falso do ternário renderiza um <code>&lt;span className="blankSquare"&gt;&lt;/span&gt;</code> <strong>totalmente vazio</strong>! Se você colocasse a letra dentro do span e apenas tentasse escondê-la com CSS (usando <code>color: white</code> ou <code>opacity: 0</code>), qualquer jogador poderia passar o mouse selecionando os quadrados ou abrir o <em>Inspecionar Elemento (F12)</em> do navegador para ler a palavra secreta inteira! Com a renderização condicional do React, a letra oculta <strong>só passa a existir no HTML depois que o jogador a acerta</strong>.</p>
+    </div>
+
+    <h3>3.3 Código Prático Comentado: <code>Game.css</code> e Estrutura Visual de <code>Game.jsx</code> (Aulas 81 a 83)</h3>
+    <pre><code class="language-css">/* Arquivo: src/components/Game.css (Aulas 81 e 82) */
+.game h1 {
+  font-size: 2.5em;
+}
+
+.points span {
+  font-weight: bold;
+}
+
+.tip span {
+  color: #ecfa00;
+}
+
+/* Moldura amarela estilo painel de programa de auditório */
+.wordContainer {
+  margin: 1.5em auto;
+  padding: 1.5em;
+  border: 20px solid #ecfa00;
+  display: inline-flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+/* Quadrados das letras (tanto a letra revelada quanto o quadrado em branco têm 100x100px) */
+.letter,
+.blankSquare {
+  font-size: 70px;
+  line-height: 1.5;
+  border: 3px solid #000000;
+  height: 100px;
+  width: 100px;
+  text-transform: uppercase;
+  background-color: #ffffff;
+  color: #000000;
+  font-weight: bold;
+}
+
+.letterContainer p {
+  margin-bottom: 1.2em;
+}
+
+.letterContainer form {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.letterContainer input {
+  height: 50px;
+  width: 50px;
+  font-size: 2em;
+  text-align: center;
+  margin-right: 1em;
+  text-transform: uppercase;
+}</code></pre>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. INSERÇÃO DE LETRA, useRef E VALIDAÇÃO (AULAS 84 E 85)    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react6-useref-validacao"></span>
+    <h2>4. Inserção de Letra, Foco Imperativo com <code>useRef</code> e Validação (Aulas 84 e 85)</h2>
+    <p>Na parte inferior da tela <code>&lt;Game /&gt;</code>, temos o pequeno formulário onde o jogador digita <strong>1 letra por vez</strong> (<code>maxLength="1"</code>) e clica em <em>"Jogar!"</em>. Aqui resolvemos dois desafios de engenharia: <strong>manter o cursor focado automaticamente dentro do input após cada tentativa</strong> usando o Hook <strong><code>useRef</code></strong>, e <strong>processar o acerto ou erro sem permitir penalidades duplicadas</strong>.</p>
+
+    <h3>4.1 O Hook <code>useRef</code> e o Foco Automático no DOM (<code>letterInputRef.current.focus()</code> &mdash; Aula 84)</h3>
+    <p>Imagine a frustração do jogador se, a cada letra digitada e enviada com <code>Enter</code>, o campo perdesse o foco e ele fosse obrigado a pegar o mouse e clicar de novo dentro do quadradinho de input para digitar a próxima letra!</p>
+    <p>Como o React é declarativo (não usamos <code>document.getElementById('input').focus()</code>), como damos uma ordem imperativa direta a um elemento HTML real (como <code>.focus()</code>, <code>.scrollIntoView()</code> ou <code>.play()</code> em um vídeo)? Através do Hook <strong><code>useRef</code></strong>!</p>
+
+    <h4>Como o <code>useRef</code> funciona em 3 passos simples:</h4>
+    <ol>
+        <li>
+            <p><strong>Importação e Criação da Referência:</strong></p>
+            <pre><code class="language-jsx">import { useState, useRef } from 'react';
+const letterInputRef = useRef(null);</code></pre>
+            <p>O <code>useRef(null)</code> cria um objeto persistente <code>{ current: null }</code> que permanece o mesmo durante toda a vida do componente.</p>
+        </li>
+        <li>
+            <p><strong>Conexão com a Tag JSX (<code>ref={letterInputRef}</code>):</strong></p>
+            <pre><code class="language-jsx">&lt;input ref={letterInputRef} type="text" maxLength="1" ... /&gt;</code></pre>
+            <p>Assim que o React monta esse <code>&lt;input&gt;</code> na tela, ele guarda automaticamente a referência do elemento DOM real (<code>HTMLInputElement</code>) dentro de <strong><code>letterInputRef.current</code></strong>!</p>
+        </li>
+        <li>
+            <p><strong>Acionamento do Foco após o Submit:</strong> No final da função <code>handleSubmit</code>, após limparmos o campo com <code>setLetter('')</code>, executamos:</p>
+            <pre><code class="language-jsx">letterInputRef.current.focus();</code></pre>
+            <p>O cursor pisca instantaneamente de volta dentro do <code>&lt;input&gt;</code>, permitindo que o jogador digite a próxima letra e pressione <code>Enter</code> sem tirar as mãos do teclado!</p>
+        </li>
+    </ol>
+
+    <h3>4.2 Processando o Palpite com Segurança e Imutabilidade (<code>verifyLetter</code> &mdash; Aula 85)</h3>
+    <p>Quando o formulário de <code>&lt;Game /&gt;</code> chama <code>verifyLetter(letter)</code>, a função lá no <code>App.jsx</code> executa <strong>3 etapas críticas</strong>:</p>
+    <ol>
+        <li><strong>Normalização para Minúscula:</strong> <code>const normalizedLetter = letter.toLowerCase();</code> (caso o jogador esteja com <code>Caps Lock</code> ativado).</li>
+        <li>
+            <p><strong>Trava de Idempotência (Ignorar Letras Já Tentadas):</strong></p>
+            <ul>
+                <li>E se o jogador esquecer que já tentou a letra <code>'e'</code> e digitá-la uma segunda vez? Ele <strong>não pode perder outra vida</strong> nem ter a letra <code>'e'</code> adicionada duas vezes na lista de letras utilizadas!</li>
+                <li>Por isso, colocamos uma cláusula de guarda (<em>Early Return</em>) no topo da função:</li>
+            </ul>
+            <pre><code class="language-jsx">if (
+  guessedLetters.includes(normalizedLetter) ||
+  wrongLetters.includes(normalizedLetter)
+) {
+  return; // Ignora silenciosamente sem descontar tentativa!
+}</code></pre>
+        </li>
+        <li>
+            <p><strong>Atualização Imutável com Previous State:</strong></p>
+            <ul>
+                <li><strong>Se acertou (<code>letters.includes(normalizedLetter)</code>):</strong> Adicionamos a letra ao array <code>guessedLetters</code> criando um novo array com o operador <em>Spread</em> (<code>...</code>):</li>
+            </ul>
+            <pre><code class="language-jsx">setGuessedLetters((actualGuessedLetters) =&gt; [
+  ...actualGuessedLetters,
+  normalizedLetter,
+]);</code></pre>
+            <ul>
+                <li><strong>Se errou:</strong> Adicionamos a letra ao array <code>wrongLetters</code> e descontamos <code>1</code> tentativa de <code>guesses</code> usando <em>Previous State</em>:</li>
+            </ul>
+            <pre><code class="language-jsx">setWrongLetters((actualWrongLetters) =&gt; [
+  ...actualWrongLetters,
+  normalizedLetter,
+]);
+setGuesses((actualGuesses) =&gt; actualGuesses - 1);</code></pre>
+        </li>
+    </ol>
+
+    <h3>4.3 Código Prático Completo do Componente <code>Game.jsx</code> (Aulas 81 a 85)</h3>
+    <pre><code class="language-jsx">// Arquivo: src/components/Game.jsx (Completo — Aulas 81 a 84)
+import { useState, useRef } from 'react';
+import './Game.css';
+
+function Game({
+  verifyLetter,
+  pickedCategory,
+  letters,
+  guessedLetters,
+  wrongLetters,
+  guesses,
+  score,
+}) {
+  // State controlado para o input de 1 única letra
+  const [letter, setLetter] = useState('');
+
+  // AULA 84: Criando a referência para o elemento DOM do input
+  const letterInputRef = useRef(null);
+
+  const handleSubmit = (e) =&gt; {
+    e.preventDefault();
+
+    // Envia a letra digitada para a função verifyLetter do App.jsx
+    verifyLetter(letter);
+
+    // Limpa o Controlled Input após o palpite
+    setLetter('');
+
+    // AULA 84: Foca o cursor de volta no input automaticamente usando a Ref!
+    letterInputRef.current.focus();
+  };
+
+  return (
+    &lt;div className="game"&gt;
+      &lt;p className="points"&gt;
+        &lt;span&gt;Pontuação: {score}&lt;/span&gt;
+      &lt;/p&gt;
+
+      &lt;h1&gt;Adivinhe a palavra:&lt;/h1&gt;
+      &lt;h3 className="tip"&gt;
+        Dica sobre a palavra: &lt;span&gt;{pickedCategory}&lt;/span&gt;
+      &lt;/h3&gt;
+      &lt;p&gt;Você ainda tem {guesses} tentativa(s).&lt;/p&gt;
+
+      {/* Quadro de letras da palavra secreta (Aula 83) */}
+      &lt;div className="wordContainer"&gt;
+        {letters.map((l, i) =&gt;
+          guessedLetters.includes(l) ? (
+            &lt;span key={i} className="letter"&gt;
+              {l}
+            &lt;/span&gt;
+          ) : (
+            &lt;span key={i} className="blankSquare"&gt;&lt;/span&gt;
+          )
+        )}
+      &lt;/div&gt;
+
+      {/* Formulário de inserção de letra com Controlled Input + useRef (Aula 84) */}
+      &lt;div className="letterContainer"&gt;
+        &lt;p&gt;Tente adivinhar uma letra da palavra:&lt;/p&gt;
+        &lt;form onSubmit={handleSubmit}&gt;
+          &lt;input
+            type="text"
+            name="letter"
+            maxLength="1"
+            required
+            onChange={(e) =&gt; setLetter(e.target.value)}
+            value={letter}
+            ref={letterInputRef}
+          /&gt;
+          &lt;button type="submit"&gt;Jogar!&lt;/button&gt;
+        &lt;/form&gt;
+      &lt;/div&gt;
+
+      {/* Histórico de letras erradas já tentadas na rodada (Aula 83) */}
+      &lt;div className="wrongLettersContainer"&gt;
+        &lt;p&gt;Letras já utilizadas:&lt;/p&gt;
+        {wrongLetters.map((l, i) =&gt; (
+          &lt;span key={i}&gt;{l}, &lt;/span&gt;
+        ))}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Game;</code></pre>
+
+    <h3>4.4 Tabela Comparativa: <code>useState</code> vs. <code>useRef</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Técnico</th>
+                <th><code>useState(valorInicial)</code></th>
+                <th><code>useRef(valorInicial)</code></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Formato de Retorno</strong></td>
+                <td>Array <code>[valor, setValor]</code></td>
+                <td>Objeto mutável <code>{ current: valorInicial }</code></td>
+            </tr>
+            <tr>
+                <td><strong>Persiste entre Re-renderizações?</strong></td>
+                <td>✅ Sim</td>
+                <td>✅ Sim</td>
+            </tr>
+            <tr>
+                <td><strong>Dispara Re-render ao Mudar?</strong></td>
+                <td><strong>✅ Sim</strong> (sempre que <code>setValor</code> é chamado)</td>
+                <td><strong>❌ Não</strong> (alterar <code>ref.current</code> é 100% silencioso)</td>
+            </tr>
+            <tr>
+                <td><strong>Acesso a Elementos do DOM Real</strong></td>
+                <td>Não é sua finalidade</td>
+                <td><strong>✅ Sim</strong> (através do atributo <code>ref={minhaRef}</code> na tag JSX)</td>
+            </tr>
+            <tr>
+                <td><strong>Caso de Uso no Secret Word</strong></td>
+                <td>Guardar a letra digitada (<code>letter</code>), placar (<code>score</code>) e vidas (<code>guesses</code>)</td>
+                <td>Manter o cursor focado no <code>&lt;input&gt;</code> após cada jogada (<code>letterInputRef.current.focus()</code>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. CONDIÇÕES REATIVAS DE FIM DE JOGO E VITÓRIA (AULAS 86-89)-->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react6-vitoria-derrota"></span>
+    <h2>5. Condições Reativas de Fim de Jogo e Vitória com <code>useEffect</code> e <code>Set</code> (Aulas 86 a 89)</h2>
+    <p>Agora que os estados <code>guessedLetters</code> e <code>guesses</code> estão sendo atualizados a cada jogada, como o jogo detecta automaticamente o exato instante em que:</p>
+    <ol>
+        <li><strong>O jogador perdeu todas as tentativas (<code>guesses &lt;= 0</code>)</strong> e deve ir para a tela de <em>Game Over</em>; ou</li>
+        <li><strong>O jogador descobriu todas as letras da palavra</strong> e deve ganhar <code>+100 pontos</code> e avançar para uma nova palavra?</li>
+    </ol>
+    <p>Para monitorar estados e disparar uma reação automática sempre que um dado específico mudar, utilizamos o Hook <strong><code>useEffect</code></strong>.</p>
+
+    <h3>5.1 O Hook <code>useEffect</code> e a Condição de Derrota (Aula 86)</h3>
+    <p>O Hook <strong><code>useEffect(funcaoDeEfeito, [dependencias])</code></strong> recebe dois argumentos:</p>
+    <ol>
+        <li>Uma <strong>função callback</strong> que contém a lógica que você deseja executar;</li>
+        <li>Um <strong>array de dependências (<code>[guesses]</code>)</strong>: o React vigia as variáveis dentro desse array e <strong>re-executa a função automaticamente toda vez que <code>guesses</code> sofrer alteração</strong>!</li>
+    </ol>
+    <p>Quando o jogador erra pela 3ª vez e <code>guesses</code> cai para <code>0</code>, o <code>useEffect</code> abaixo entra em ação imediatamente:</p>
+
+    <pre><code class="language-jsx">// Aula 86: Função auxiliar para limpar os arrays de letras entre rodadas/partidas
+const clearLetterStates = () =&gt; {
+  setGuessedLetters([]);
+  setWrongLetters([]);
+};
+
+// Aula 86: useEffect vigiando o estado `guesses` para detectar Fim de Jogo (Derrota)
+useEffect(() =&gt; {
+  if (guesses &lt;= 0) {
+    // 1. Reseta os arrays de letras certas e erradas da partida encerrada
+    clearLetterStates();
+
+    // 2. Transita a máquina de estágios para a tela de Game Over ('end')
+    setGameStage(stages[2].name);
+  }
+}, [guesses]);</code></pre>
+
+    <h3>5.2 A Condição de Vitória e o Desafio das Letras Repetidas com <code>new Set()</code> (Aula 87)</h3>
+    <p>À primeira vista, poderíamos pensar que o jogador vence quando o tamanho do array de letras acertadas (<code>guessedLetters.length</code>) fica igual ao tamanho do array de letras da palavra (<code>letters.length</code>). <strong>Mas pense na palavra <code>"OVO"</code> ou <code>"BANANA"</code>!</strong></p>
+    <ul>
+        <li>Na palavra <strong><code>"BANANA"</code></strong>, o array <code>letters</code> possui <strong>6 posições</strong>: <code>['b', 'a', 'n', 'a', 'n', 'a']</code>.</li>
+        <li>Porém, quando o jogador acerta a letra <code>'a'</code>, ela é adicionada <strong>apenas uma vez</strong> ao array <code>guessedLetters</code>.</li>
+        <li>Quando ele acertar <code>'b'</code>, <code>'a'</code> e <code>'n'</code>, toda a palavra <code>"BANANA"</code> estará revelada na tela, mas <code>guessedLetters</code> será <code>['b', 'a', 'n']</code> (tamanho <strong><code>3</code></strong>), enquanto <code>letters.length</code> é <strong><code>6</code></strong>. Se comparássemos <code>3 === 6</code>, <strong>o jogador jamais venceria em palavras com letras repetidas!</strong></li>
+    </ul>
+
+    <h4>A Solução Elegante com <code>new Set()</code> do JavaScript ES6:</h4>
+    <p>Em JavaScript moderno, a estrutura <strong><code>new Set(array)</code></strong> cria uma coleção matemática que <strong>elimina automaticamente todos os elementos duplicados</strong>!</p>
+    <ul>
+        <li>Fazendo <code>const uniqueLetters = [...new Set(letters)]</code>: o array <code>['b', 'a', 'n', 'a', 'n', 'a']</code> (6 letras) é reduzido instantaneamente para <strong><code>['b', 'a', 'n']</code> (3 letras únicas)</strong>!</li>
+        <li>Agora sim: quando <code>guessedLetters.length === uniqueLetters.length</code> (e <code>uniqueLetters.length &gt; 0</code>), temos certeza absoluta de que o jogador descobriu 100% da palavra!</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Aula 87: useEffect vigiando `guessedLetters` para detectar Vitória da Rodada
+useEffect(() =&gt; {
+  // Extrai apenas as letras únicas da palavra secreta (ex: ['b','a','n','a','n','a'] -&gt; ['b','a','n'])
+  const uniqueLetters = [...new Set(letters)];
+
+  // Condição de Vitória:
+  // CRÍTICO: Verificamos `uniqueLetters.length &gt; 0` para impedir que 0 === 0 dispare vitória na tela inicial!
+  if (uniqueLetters.length &gt; 0 &amp;&amp; guessedLetters.length === uniqueLetters.length) {
+    // 1. Adiciona +100 pontos ao placar usando Previous State
+    setScore((actualScore) =&gt; (actualScore += 100));
+
+    // 2. Inicia imediatamente uma nova rodada sorteando outra palavra!
+    startGame();
+  }
+}, [guessedLetters, letters, startGame]);</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Clássica da Aula 87 (Vitória Disparando Sozinha ao Abrir o Site):</strong></p>
+        <p>Quando a aplicação abre pela primeira vez na tela inicial (<code>gameStage === 'start'</code>), nenhuma palavra foi sorteada ainda. Portanto, <code>letters</code> é um array vazio <code>[]</code> (tamanho <code>0</code>) e <code>guessedLetters</code> também é <code>[]</code> (tamanho <code>0</code>). Se no <code>if</code> do <code>useEffect</code> você escrever apenas <code>if (guessedLetters.length === uniqueLetters.length)</code> sem exigir <strong><code>uniqueLetters.length &gt; 0</code></strong>, a comparação <code>0 === 0</code> dará <code>true</code> no carregamento da página, dando 100 pontos de graça e pulando a tela inicial sozinha!</p>
+    </div>
+
+    <h3>5.3 Estabilizando <code>startGame</code> com <code>useCallback</code> (Aula 88)</h3>
+    <p>Repare que no array de dependências do <code>useEffect</code> de vitória incluímos <code>[guessedLetters, letters, startGame]</code>.</p>
+    <ul>
+        <li>Se <code>startGame</code> for declarada como uma função comum dentro de <code>App</code>, toda vez que <code>App</code> re-renderizar (por exemplo, quando o usuário errar uma letra), uma <strong>nova instância da função <code>startGame</code></strong> será recriada na memória, fazendo o <code>useEffect</code> rodar à toa.</li>
+        <li>Ao envolver <code>pickWordAndCategory</code> e <code>startGame</code> com o Hook <strong><code>useCallback(fn, [dependencias])</code></strong>, o React <strong>memoriza a referência da função</strong> entre as renderizações, satisfazendo o linter do React e otimizando o ciclo de efeitos!</li>
+    </ul>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 6. PRÁTICA GUIADA & DESAFIO SECRET WORD PRO (AULAS 86-89)   -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react6-lab"></span>
+    <div class="lab-section">
+        <h2>6. Prática Guiada &amp; Desafio de Extensão: Secret Word Pro (High Score e Sistema de Dicas)</h2>
+        <p>Para consolidar todo o estudo da <strong>Seção 6 (Aulas 74 a 89)</strong>, apresentamos abaixo o código completo integrado do <strong><code>App.jsx</code></strong> e <strong><code>GameOver.jsx</code></strong>, seguido de um <strong>Desafio de Extensão Profissional (<em>Secret Word Pro</em>)</strong> que adiciona persistência de Recorde (<em>High Score</em>) no <code>localStorage</code>, validação por Regex contra números/símbolos e um botão de <em>"Comprar Dica (-25 pts)"</em>.</p>
+
+        <h3>6.1 O Componente <code>GameOver.jsx</code> e o Coordenador Completo <code>App.jsx</code> (Aulas 86 a 89)</h3>
+        <pre><code class="language-jsx">// 1. Arquivo: src/components/GameOver.jsx (Aula 86)
+import './GameOver.css';
+
+function GameOver({ retry, score }) {
+  return (
+    &lt;div className="gameover"&gt;
+      &lt;h1&gt;Fim de Jogo!&lt;/h1&gt;
+      &lt;h2&gt;
+        A sua pontuação final foi: &lt;span&gt;{score}&lt;/span&gt;
+      &lt;/h2&gt;
+      &lt;button onClick={retry}&gt;Resetar jogo&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default GameOver;</code></pre>
+
+        <pre><code class="language-jsx">// 2. Arquivo: src/App.jsx (Coordenador Completo do Projeto Secret Word — Aulas 74 a 89)
+import { useState, useEffect, useCallback } from 'react';
+import './App.css';
+
+import { wordsList } from './data/words';
+import StartScreen from './components/StartScreen';
+import Game from './components/Game';
+import GameOver from './components/GameOver';
+
+const stages = [
+  { id: 1, name: 'start' },
+  { id: 2, name: 'game' },
+  { id: 3, name: 'end' },
+];
+
+const guessesQty = 3;
+
+function App() {
+  const [gameStage, setGameStage] = useState(stages[0].name);
+  const [words] = useState(wordsList);
+
+  const [pickedWord, setPickedWord] = useState('');
+  const [pickedCategory, setPickedCategory] = useState('');
+  const [letters, setLetters] = useState([]);
+
+  const [guessedLetters, setGuessedLetters] = useState([]);
+  const [wrongLetters, setWrongLetters] = useState([]);
+  const [guesses, setGuesses] = useState(guessesQty);
+  const [score, setScore] = useState(0);
+
+  // Aula 80 e 88: Sorteia palavra e categoria (estabilizada com useCallback)
+  const pickWordAndCategory = useCallback(() =&gt; {
+    const categories = Object.keys(words);
+    const category =
+      categories[Math.floor(Math.random() * Object.keys(categories).length)];
+    const word =
+      words[category][Math.floor(Math.random() * words[category].length)];
+
+    return { word, category };
+  }, [words]);
+
+  const clearLetterStates = () =&gt; {
+    setGuessedLetters([]);
+    setWrongLetters([]);
+  };
+
+  // Aula 79, 80 e 88: Inicia o jogo ou avança para a próxima palavra após vitória
+  const startGame = useCallback(() =&gt; {
+    // Limpa as letras tentadas da rodada anterior
+    clearLetterStates();
+
+    const { word, category } = pickWordAndCategory();
+
+    // Fatia a palavra em letras e normaliza para minúsculas
+    let wordLetters = word.split('');
+    wordLetters = wordLetters.map((l) =&gt; l.toLowerCase());
+
+    setPickedWord(word);
+    setPickedCategory(category);
+    setLetters(wordLetters);
+    setGameStage(stages[1].name);
+  }, [pickWordAndCategory]);
+
+  // Aula 85: Processa o palpite de letra vindo do componente &lt;Game /&gt;
+  const verifyLetter = (letter) =&gt; {
+    const normalizedLetter = letter.toLowerCase();
+
+    // Verifica se a letra já foi utilizada (evita perder vida duplicada)
+    if (
+      guessedLetters.includes(normalizedLetter) ||
+      wrongLetters.includes(normalizedLetter)
+    ) {
+      return;
+    }
+
+    // Inclui a letra nas acertadas ou nas erradas (reduzindo as chances)
+    if (letters.includes(normalizedLetter)) {
+      setGuessedLetters((actualGuessedLetters) =&gt; [
+        ...actualGuessedLetters,
+        normalizedLetter,
+      ]);
+    } else {
+      setWrongLetters((actualWrongLetters) =&gt; [
+        ...actualWrongLetters,
+        normalizedLetter,
+      ]);
+
+      setGuesses((actualGuesses) =&gt; actualGuesses - 1);
+    }
+  };
+
+  // Aula 86: Monitora o esgotamento das tentativas (Condição de Derrota)
+  useEffect(() =&gt; {
+    if (guesses &lt;= 0) {
+      clearLetterStates();
+      setGameStage(stages[2].name);
+    }
+  }, [guesses]);
+
+  // Aula 87: Monitora a descoberta de todas as letras únicas (Condição de Vitória)
+  useEffect(() =&gt; {
+    const uniqueLetters = [...new Set(letters)];
+
+    if (uniqueLetters.length &gt; 0 &amp;&amp; guessedLetters.length === uniqueLetters.length) {
+      setScore((actualScore) =&gt; (actualScore += 100));
+      startGame();
+    }
+  }, [guessedLetters, letters, startGame]);
+
+  // Aula 86: Reinicia a partida após o Game Over
+  const retry = () =&gt; {
+    setScore(0);
+    setGuesses(guessesQty);
+    setGameStage(stages[0].name);
+  };
+
+  return (
+    &lt;div className="App"&gt;
+      {gameStage === 'start' &amp;&amp; &lt;StartScreen startGame={startGame} /&gt;}
+      {gameStage === 'game' &amp;&amp; (
+        &lt;Game
+          verifyLetter={verifyLetter}
+          pickedWord={pickedWord}
+          pickedCategory={pickedCategory}
+          letters={letters}
+          guessedLetters={guessedLetters}
+          wrongLetters={wrongLetters}
+          guesses={guesses}
+          score={score}
+        /&gt;
+      )}
+      {gameStage === 'end' &amp;&amp; &lt;GameOver retry={retry} score={score} /&gt;}
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+        <h3>6.2 Desafio de Extensão para Estudo: Secret Word Pro (Recorde em <code>localStorage</code> + Compra de Dica)</h3>
+        <p>Quer levar o seu projeto <strong>Secret Word</strong> um nível além para o seu portfólio? Implemente estas três melhorias de produção:</p>
+        <ol>
+            <li><strong>Recorde Persistente (<code>highScore</code> no <code>localStorage</code>):</strong> Mesmo que o usuário feche o navegador, a maior pontuação que ele já alcançou continua salva usando <code>localStorage.getItem</code> no <em>Lazy Initializer</em> do <code>useState</code> e atualizada via <code>useEffect</code>.</li>
+            <li><strong>Bloqueio de Números e Símbolos via Regex:</strong> Impede que um esbarrão no teclado numérico (<code>1</code>, <code>9</code>, <code>@</code>) conte como letra errada e tire uma vida do jogador.</li>
+            <li><strong>Sistema de "Comprar Letra de Dica (-25 pontos)":</strong> Um botão que sorteia uma letra que ainda falta na palavra e a revela automaticamente no quadro em troca de <code>25 pontos</code>.</li>
+        </ol>
+
+        <pre><code class="language-jsx">// Trecho de Extensão: Lógica do Secret Word Pro para adicionar ao seu App.jsx
+const LETTER_ONLY_REGEX = /^[a-záàâãéèêíïóôõöúçñ]$/i;
+
+// 1. Estado de Recorde (High Score) lendo do localStorage na montagem inicial:
+const [highScore, setHighScore] = useState(() =&gt; {
+  const savedRecord = localStorage.getItem('@secretword:highscore');
+  return savedRecord ? Number(savedRecord) : 0;
+});
+
+// 2. Efeito que atualiza o Recorde automaticamente sempre que score &gt; highScore:
+useEffect(() =&gt; {
+  if (score &gt; highScore) {
+    setHighScore(score);
+    localStorage.setItem('@secretword:highscore', String(score));
+  }
+}, [score, highScore]);
+
+// 3. Função para comprar 1 letra de dica por 25 pontos:
+const revealHintLetter = () =&gt; {
+  if (score &lt; 25) return; // Exige pelo menos 25 pontos acumulados
+
+  // Filtra apenas as letras únicas da palavra que o jogador AINDA NÃO acertou
+  const remainingLetters = [...new Set(letters)].filter(
+    (l) =&gt; !guessedLetters.includes(l)
+  );
+  if (remainingLetters.length === 0) return;
+
+  const randomHint =
+    remainingLetters[Math.floor(Math.random() * remainingLetters.length)];
+
+  setScore((prevScore) =&gt; prevScore - 25);
+  setGuessedLetters((prevGuessed) =&gt; [...prevGuessed, randomHint]);
+};</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>🎯 Checklist Final de Domínio dos Módulos 1 a 6 da Trilha React Frontend:</strong></p>
+            <ul>
+                <li><strong>Módulos 1 e 2:</strong> Setup com Vite, Virtual DOM, Componentes Funcionais, JSX, Template Expressions e Synthetic Events.</li>
+                <li><strong>Módulo 3:</strong> Imagens (<code>public/</code> vs. <code>src/assets/</code>), <code>useState</code>, Listas (<code>.map</code> + <code>key</code>), Previous State, Condicionais (<code>&amp;&amp;</code> e Ternário), Props, Fragments, <code>children</code> e <em>State Lift</em>.</li>
+                <li><strong>Módulo 4:</strong> CSS Global, Vazamento de Seletores, CSS Inline Estático/Dinâmico, Classes Dinâmicas e <strong>CSS Modules (<code>*.module.css</code>)</strong>.</li>
+                <li><strong>Módulo 5:</strong> Formulários Acessíveis, <code>onChange</code>, <code>onSubmit</code> com <code>e.preventDefault()</code>, <strong>Controlled Inputs (<code>value={state}</code>)</strong>, Reset, <code>&lt;textarea&gt;</code> e <code>&lt;select&gt;</code>.</li>
+                <li><strong>Módulo 6 (Projeto Secret Word):</strong> Máquina de Estágios, Sorteio e Normalização de Strings, Foco Imperativo no DOM com <strong><code>useRef</code></strong>, Monitoramento Reativo de Vitória/Derrota com <strong><code>useEffect</code></strong> + <strong><code>new Set()</code></strong> e Memoização com <strong><code>useCallback</code></strong>!</li>
+            </ul>
+        </div>
+    </div>
+</section>

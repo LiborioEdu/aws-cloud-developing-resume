@@ -51,7 +51,15 @@
                     'react-modulo-2',
                     'react-modulo-3',
                     'react-modulo-4',
-                    'react-modulo-5'
+                    'react-modulo-5',
+                    'react-modulo-6',
+                    'react-modulo-7',
+                    'react-modulo-8',
+                    'react-modulo-9',
+                    'react-modulo-10',
+                    'react-modulo-11',
+                    'react-modulo-12',
+                    'react-modulo-13'
                 ]
             },
             ecommerce: {

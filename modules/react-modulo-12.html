@@ -1,0 +1,900 @@
+<span class="anchor" id="react-modulo-12"></span>
+<section data-module-id="react-modulo-12">
+    <h1>12. ReactGram (Redux Toolkit) &amp; Deploy em Produção</h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. ARQUITETURA FULL-STACK REACTGRAM MERN (AULAS 187 A 249)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react12-arquitetura-mern"></span>
+    <h2>1. Arquitetura Full-Stack ReactGram: Express, MongoDB, JWT, Multer e <code>FormData</code> (Seção 12 &mdash; Aulas 187 a 249)</h2>
+    <p>Chegamos ao grand finale da trilha <strong>React Frontend</strong>! Enquanto no Módulo 10 (MiniBlog) consumimos um BaaS gerenciado (Firebase), no <strong>ReactGram</strong> &mdash; uma rede social de fotos inspirada no Instagram &mdash; construímos e integramos uma arquitetura <strong>Full-Stack MERN</strong> completa (<strong>M</strong>ongoDB, <strong>E</strong>xpress, <strong>R</strong>eact, <strong>N</strong>ode.js) com autenticação própria via <strong>JWT</strong>, upload binário de imagens com <strong>Multer + <code>FormData</code></strong>, gerenciamento de estado global escalável com <strong>Redux Toolkit (RTK)</strong> e publicação profissional em nuvem (<strong>GitHub Pages</strong> e <strong>Vercel</strong>).</p>
+
+    <h3>1.1 Diagrama de Arquitetura Full-Stack (MERN Stack)</h3>
+    <p>Observe como cada camada tem uma fronteira clara de responsabilidade, comunicando-se via API REST sobre HTTP (JSON para metadados e <code>multipart/form-data</code> para imagens):</p>
+    <pre><code class="language-text">┌──────────────────────────────────────────────────────────┐
+│               FRONT-END SPA (React + Vite)               │
+│  Components ──► dispatch(Thunk) ──► Slices (RTK/Immer)   │
+│                                           │              │
+│                                    Services Layer        │
+│                                  (requestConfig.js)      │
+└──────────────────────────┬───────────────────────────────┘
+                           │ HTTP: JSON ou FormData
+                           │ Header: Authorization: Bearer &lt;JWT&gt;
+                           ▼
+┌──────────────────────────────────────────────────────────┐
+│            BACK-END API REST (Node.js + Express)         │
+│  ┌────────────────────────────────────────────────────┐  │
+│  │ Middlewares de Borda:                              │  │
+│  │ • cors({ credentials: true, origin: FRONTEND_URL })│  │
+│  │ • express-validator (handleValidation)             │  │
+│  │ • authGuard (jwt.verify → anexa req.user)          │  │
+│  │ • imageUpload (Multer diskStorage → req.file)      │  │
+│  └────────────────────────┬───────────────────────────┘  │
+│                           ▼                              │
+│     Controllers (UserController / PhotoController)       │
+│           │                                  │           │
+│           ▼                                  ▼           │
+│  [ MongoDB Atlas / Mongoose ]    [ Static /uploads/* ]   │
+│  • users (password hash bcrypt)  • /uploads/users/       │
+│  • photos (likes[], comments[])  • /uploads/photos/      │
+└──────────────────────────────────────────────────────────┘</code></pre>
+
+    <h3>1.2 Os 3 Pilares da Integração Front-End &harr; Back-End no ReactGram</h3>
+
+    <h4>1. CORS (<em>Cross-Origin Resource Sharing</em>) e Servindo Arquivos Estáticos</h4>
+    <p>Em desenvolvimento, o React roda em <code>http://localhost:5173</code> (Vite) e o Express em <code>http://localhost:5000</code>. Em produção, o front-end fica em <code>https://meu-reactgram.vercel.app</code> e a API em outro domínio. Por segurança, o navegador bloqueia requisições entre origens distintas (<em>Same-Origin Policy</em>) até que o Back-end libere explicitamente a origem do Front-end e exponha a pasta <code>/uploads</code>:</p>
+
+    <pre><code class="language-javascript">// backend/app.js — Configuração essencial de CORS e diretório público de uploads
+const express = require('express');
+const path = require('path');
+const cors = require('cors');
+
+const app = express();
+
+// Habilita leitura de JSON e payloads form-urlencoded
+app.use(express.json());
+app.use(express.urlencoded({ extended: false }));
+
+// Libera requisições vindas exclusivamente da origem confiável do Front-end
+app.use(
+  cors({
+    credentials: true,
+    origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  })
+);
+
+// Expõe as imagens salvas pelo Multer para que &lt;img src={`${uploads}/photos/${photo.image}`} /&gt; funcione
+app.use('/uploads', express.static(path.join(__dirname, '/uploads')));</code></pre>
+
+    <h4>2. Autenticação Stateless com JWT (<code>Authorization: Bearer &lt;token&gt;</code>)</h4>
+    <ol>
+        <li>No <strong>Registro</strong>, a API nunca salva a senha em texto puro: gera um <em>salt</em> + hash com <strong><code>bcryptjs</code></strong> e persiste no MongoDB.</li>
+        <li>No <strong>Login</strong> (ou após o registro), a API assina um <strong>JSON Web Token</strong> (<code>jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: '7d' })</code>) e devolve <code>{ _id, token }</code> ao React.</li>
+        <li>O Front-end armazena <code>{ _id, token }</code> no <code>localStorage</code> + na Store do Redux e envia o cabeçalho <code>Authorization: Bearer &lt;token&gt;</code> em toda rota protegida.</li>
+        <li>No Back-end, o middleware <strong><code>authGuard</code></strong> extrai o token, executa <code>jwt.verify(token, jwtSecret)</code> e injeta o usuário autenticado em <code>req.user</code> (sempre removendo o campo de senha via <strong><code>.select('-password')</code></strong>!).</li>
+    </ol>
+
+    <h4>3. Upload de Imagens: <code>Multer</code> (Back-end) + <code>FormData</code> (Front-end)</h4>
+    <p>JSON puro é ótimo para texto, números e arrays, mas <strong>não transporta arquivos binários</strong> de maneira eficiente. Para publicar fotos ou atualizar o avatar de perfil, usamos o padrão <strong><code>multipart/form-data</code></strong>:</p>
+    <ul>
+        <li><strong>No Back-end (<code>middlewares/imageUpload.js</code>):</strong> o <code>multer</code> configura o destino (<code>/uploads/users</code> ou <code>/uploads/photos</code>), gera nomes únicos (<code>Date.now() + path.extname(file.originalname)</code>) e bloqueia arquivos maliciosos validando a extensão (<code>/\.(png|jpg|jpeg|webp)$/i</code>).</li>
+        <li><strong>No Front-end (React):</strong> construímos um objeto nativo <strong><code>new FormData()</code></strong> e anexamos tanto os campos de texto quanto o objeto <code>File</code> vindo de <code>e.target.files[0]</code>:</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Montando o payload FormData no componente de publicação (Publish / Profile)
+const handleSubmit = (e) =&gt; {
+  e.preventDefault();
+
+  const photoData = { title, image }; // `image` é o File capturado em e.target.files[0]
+  const formData = new FormData();
+
+  // Anexa dinamicamente cada chave ('title' e 'image') ao FormData multipart
+  Object.keys(photoData).forEach((key) =&gt; {
+    formData.append(key, photoData[key]);
+  });
+
+  // Despacha o thunk do Redux Toolkit passando o FormData pronto
+  dispatch(publishPhoto(formData));
+};</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ REGRA CRÍTICA DO <code>fetch()</code> COM <code>FormData</code> &mdash; NUNCA Defina <code>Content-Type</code> Manualmente!</strong><br>
+        Um dos bugs mais clássicos ao integrar React + Multer é escrever <code>headers: { 'Content-Type': 'multipart/form-data' }</code> no <code>fetch()</code>. <strong>NUNCA FAÇA ISSO!</strong> Quando o <code>body</code> é uma instância de <code>FormData</code>, o navegador gera automaticamente o cabeçalho completo com o delimitador criptográfico obrigatório: <code>Content-Type: multipart/form-data; boundary=----WebKitFormBoundary7MA4...</code>. Se você definir o header manualmente sem o <code>boundary</code>, o Multer não consegue separar os pedaços do arquivo e <code>req.file</code> chega <code>undefined</code> no Express!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. REDUX TOOLKIT NA PRÁTICA (SEÇÃO 13 — AULAS 250 A 270)    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react12-redux-toolkit"></span>
+    <h2>2. Redux Toolkit na Prática: <code>configureStore</code>, <code>createSlice</code>, Immer e <code>createAsyncThunk</code> (Seção 13 &mdash; Aulas 250 a 270)</h2>
+    <p>No ReactGram, dezenas de telas precisam compartilhar e manter em sincronia os mesmos dados: a <code>Navbar</code> precisa saber se o usuário está logado, a página <code>Profile</code> precisa mostrar a foto recém-publicada no topo instantaneamente, a <code>Home</code> precisa refletir um <em>like</em> dado dentro da página <code>/photos/:id</code> e a página <code>Search</code> precisa exibir resultados filtrados.</p>
+    <p>Para gerenciar esse estado global com previsibilidade, utilizamos o <strong>Redux Toolkit (<code>@reduxjs/toolkit</code> + <code>react-redux</code>)</strong> &mdash; o padrão oficial e único recomendado pela equipe do Redux (substituindo completamente o Redux clássico verboso).</p>
+
+    <pre><code class="language-bash"># Instalação oficial do Redux Toolkit + bindings para React
+npm install @reduxjs/toolkit react-redux</code></pre>
+
+    <h3>2.1 Os 4 Blocos Fundamentais do Redux Toolkit (RTK)</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>API do RTK</th>
+                <th>Papel Arquitetural</th>
+                <th>Benefício Prático Frente ao Redux Clássico</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>configureStore()</code></strong></td>
+                <td>Cria a Store global combinando todos os <em>reducers</em> de domínio (<code>auth</code>, <code>user</code>, <code>photo</code>)</td>
+                <td>Já embute o <strong>Redux Thunk</strong>, conecta o <strong>Redux DevTools</strong> automaticamente e ativa checagens de mutabilidade/serialização em dev</td>
+            </tr>
+            <tr>
+                <td><strong><code>createSlice()</code></strong></td>
+                <td>Agrupa em um único arquivo o <code>initialState</code>, os <code>reducers</code> síncronos e os <code>extraReducers</code> assíncronos de uma fatia de estado</td>
+                <td>Gera automaticamente <em>action types</em> (<code>'auth/reset'</code>) e <em>action creators</em> (<code>reset()</code>), eliminando arquivos gigantes de constantes</td>
+            </tr>
+            <tr>
+                <td><strong>Immer (embutido)</strong></td>
+                <td>Motor de imutabilidade transparente dentro do <code>createSlice</code></td>
+                <td>Permite escrever <code>state.photos.unshift(novaFoto)</code> ou <code>state.loading = true</code> enquanto o Immer produz uma <strong>cópia 100% imutável</strong> nos bastidores</td>
+            </tr>
+            <tr>
+                <td><strong><code>createAsyncThunk()</code></strong></td>
+                <td>Encapsula chamadas HTTP assíncronas (<code>fetch</code>/Services) com máquina de estados padronizada</td>
+                <td>Dispara automaticamente 3 ações de ciclo de vida: <strong><code>pending</code></strong> (carregando), <strong><code>fulfilled</code></strong> (sucesso) e <strong><code>rejected</code></strong> (erro controlado via <code>rejectWithValue</code>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>2.2 Configurando a Store Global (<code>src/store.js</code>) e o <code>&lt;Provider&gt;</code> (<code>src/main.jsx</code>)</h3>
+    <pre><code class="language-javascript">// frontend/src/store.js
+import { configureStore } from '@reduxjs/toolkit';
+import authReducer from './slices/authSlice';
+import userReducer from './slices/userSlice';
+import photoReducer from './slices/photoSlice';
+
+export const store = configureStore({
+  reducer: {
+    // Cada chave abaixo vira uma fatia acessível via useSelector((state) =&gt; state.&lt;chave&gt;)
+    auth: authReducer,
+    user: userReducer,
+    photo: photoReducer,
+  },
+});</code></pre>
+
+    <pre><code class="language-jsx">// frontend/src/main.jsx
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import { Provider } from 'react-redux';
+import { store } from './store';
+import App from './App';
+import './index.css';
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  &lt;React.StrictMode&gt;
+    {/* O &lt;Provider&gt; injeta a store do Redux Toolkit para toda a árvore de componentes */}
+    &lt;Provider store={store}&gt;
+      &lt;App /&gt;
+    &lt;/Provider&gt;
+  &lt;/React.StrictMode&gt;
+);</code></pre>
+
+    <h3>2.3 Ciclo de Vida de um <code>createAsyncThunk</code> + <code>extraReducers</code> (Builder Callback)</h3>
+    <p>Sempre que um componente executa <code>dispatch(publishPhoto(formData))</code>, o Redux Toolkit percorre automaticamente este fluxo determinístico:</p>
+
+    <pre><code class="language-text">  dispatch(publishPhoto(formData))
+               │
+               ▼
+     1. photo/publish/pending      ──► builder.addCase(publishPhoto.pending): loading = true; error = null
+               │
+        [Executa Service HTTP]
+               │
+         ┌─────┴─────┐
+    (Sucesso)     (Erro da API: return thunkAPI.rejectWithValue(msg))
+         │           │
+         ▼           ▼
+ 2a. fulfilled   2b. rejected
+  loading=false   loading=false
+  photos.unshift  error=action.payload
+  message="OK!"</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ 3 Armadilhas Comuns no Redux Toolkit (RTK v2+ e Immer):</strong></p>
+        <ul>
+            <li><strong>1. Notação de objeto no <code>extraReducers</code> foi REMOVIDA no RTK 2.0+:</strong> Use <strong>sempre</strong> a sintaxe de callback <code>extraReducers: (builder) =&gt; { builder.addCase(...) }</code>.</li>
+            <li><strong>2. Nunca misture mutação direta com <code>return</code> no mesmo reducer do Immer:</strong> Dentro de um reducer do <code>createSlice</code>, você pode mutar propriedades (<code>state.loading = false</code>) <strong>OU</strong> retornar um novo objeto inteiro (<code>return { ...initialState }</code>) &mdash; fazer os dois na mesma função causa um erro imediato do Immer!</li>
+            <li><strong>3. Esquecer <code>thunkAPI.rejectWithValue(erro)</code>:</strong> Se sua API Express retornar status HTTP 422 com <code>{ errors: ['Senha inválida'] }</code> e seu thunk apenas fizer <code>return data</code> em vez de <code>return thunkAPI.rejectWithValue(data.errors[0])</code>, o RTK considerará a Promise resolvida e disparará <strong><code>fulfilled</code> em vez de <code>rejected</code></strong>!</li>
+        </ul>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. PADRÃO SERVICES + SLICES (SEÇÃO 13 — AULAS 271 A 305)    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react12-services-slices"></span>
+    <h2>3. Padrão Services + Slices: <code>requestConfig</code>, Auth, User e Photo Slices (Seção 13 &mdash; Aulas 271 a 305)</h2>
+    <p>Uma das maiores lições arquiteturais do <strong>ReactGram</strong> é a separação limpa entre <strong>Services</strong> (que conhecem URLs HTTP, headers e <code>fetch</code>) e <strong>Slices</strong> (que conhecem apenas o estado da aplicação no Redux). Se amanhã você trocar <code>fetch</code> por <code>axios</code>, mexe apenas na pasta <code>src/services/</code> sem encostar nos componentes nem nos reducers!</p>
+
+    <h3>3.1 O Helper Centralizado <code>requestConfig</code> (<code>src/utils/config.js</code>)</h3>
+    <p>Em vez de repetir blocos <code>headers</code> e <code>JSON.stringify</code> em 15 endpoints diferentes, criamos uma função fábrica <code>requestConfig(method, data, token, image)</code> que trata automaticamente os <strong>3 tipos de requisição</strong> da aplicação (JSON, <code>FormData</code> com imagem e <code>GET</code>/<code>DELETE</code> sem body) + injeção do JWT:</p>
+
+    <pre><code class="language-javascript">// frontend/src/utils/config.js
+export const api = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+export const uploads = import.meta.env.VITE_UPLOADS_URL || 'http://localhost:5000/uploads';
+
+/**
+ * Gera o objeto `init` do fetch() de forma segura e reutilizável:
+ * 1. `image = true` → envia `FormData` puro SEM definir Content-Type (browser gera o boundary!)
+ * 2. `DELETE` ou `data === null` → requisição sem body
+ * 3. Demais casos (POST/PUT JSON) → serializa JSON e adiciona Content-Type: application/json
+ * 4. `token` presente → injeta automaticamente Authorization: Bearer &lt;token&gt;
+ */
+export function requestConfig(method, data, token = null, image = null) {
+  let config;
+
+  if (image) {
+    config = {
+      method,
+      body: data, // Instância de FormData
+      headers: {},
+    };
+  } else if (method === 'DELETE' || data === null) {
+    config = {
+      method,
+      headers: {},
+    };
+  } else {
+    config = {
+      method,
+      body: JSON.stringify(data),
+      headers: {
+        'Content-Type': 'application/json',
+      },
+    };
+  }
+
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
+  }
+
+  return config;
+}</code></pre>
+
+    <h3>3.2 <code>authService.js</code> + <code>authSlice.js</code>: Autenticação Persistente com <code>localStorage</code></h3>
+    <pre><code class="language-javascript">// frontend/src/services/authService.js
+import { api, requestConfig } from '../utils/config';
+
+const register = async (data) =&gt; {
+  const config = requestConfig('POST', data);
+  try {
+    const res = await fetch(`${api}/users/register`, config);
+    const json = await res.json();
+
+    // Só persiste no localStorage se o back-end devolveu um usuário válido com _id e token
+    if (json._id) {
+      localStorage.setItem('user', JSON.stringify(json));
+    }
+    return json;
+  } catch (error) {
+    return { errors: ['Erro de conexão com o servidor. Tente novamente.'] };
+  }
+};
+
+const login = async (data) =&gt; {
+  const config = requestConfig('POST', data);
+  try {
+    const res = await fetch(`${api}/users/login`, config);
+    const json = await res.json();
+
+    if (json._id) {
+      localStorage.setItem('user', JSON.stringify(json));
+    }
+    return json;
+  } catch (error) {
+    return { errors: ['Erro de conexão com o servidor. Tente novamente.'] };
+  }
+};
+
+const logout = () =&gt; {
+  localStorage.removeItem('user');
+};
+
+export const authService = { register, login, logout };</code></pre>
+
+    <pre><code class="language-javascript">// frontend/src/slices/authSlice.js
+import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import { authService } from '../services/authService';
+
+// Reidrata a sessão do usuário caso ele recarregue a página (F5)
+const savedUser = JSON.parse(localStorage.getItem('user') || 'null');
+
+const initialState = {
+  user: savedUser,
+  error: null,
+  success: false,
+  loading: false,
+};
+
+export const register = createAsyncThunk('auth/register', async (user, thunkAPI) =&gt; {
+  const data = await authService.register(user);
+  if (data.errors) {
+    return thunkAPI.rejectWithValue(data.errors[0]);
+  }
+  return data;
+});
+
+export const login = createAsyncThunk('auth/login', async (user, thunkAPI) =&gt; {
+  const data = await authService.login(user);
+  if (data.errors) {
+    return thunkAPI.rejectWithValue(data.errors[0]);
+  }
+  return data;
+});
+
+export const logout = createAsyncThunk('auth/logout', async () =&gt; {
+  authService.logout();
+});
+
+export const authSlice = createSlice({
+  name: 'auth',
+  initialState,
+  reducers: {
+    // Limpa flags temporárias ao entrar/sair das páginas de Login e Cadastro
+    reset: (state) =&gt; {
+      state.loading = false;
+      state.error = null;
+      state.success = false;
+    },
+  },
+  extraReducers: (builder) =&gt; {
+    builder
+      .addCase(register.pending, (state) =&gt; {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(register.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.success = true;
+        state.error = null;
+        state.user = action.payload;
+      })
+      .addCase(register.rejected, (state, action) =&gt; {
+        state.loading = false;
+        state.error = action.payload;
+        state.user = null;
+      })
+      .addCase(login.pending, (state) =&gt; {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(login.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.success = true;
+        state.error = null;
+        state.user = action.payload;
+      })
+      .addCase(login.rejected, (state, action) =&gt; {
+        state.loading = false;
+        state.error = action.payload;
+        state.user = null;
+      })
+      .addCase(logout.fulfilled, (state) =&gt; {
+        state.loading = false;
+        state.success = true;
+        state.error = null;
+        state.user = null;
+      });
+  },
+});
+
+export const { reset } = authSlice.actions;
+export default authSlice.reducer;</code></pre>
+
+    <h3>3.3 <code>userSlice.js</code> e <code>photoSlice.js</code>: Lendo o JWT via <code>thunkAPI.getState()</code></h3>
+    <p>Um recurso poderosíssimo do <code>createAsyncThunk</code> é <strong><code>thunkAPI.getState()</code></strong>: dentro de qualquer thunk do <code>userSlice</code> ou do <code>photoSlice</code>, você consegue ler o token JWT diretamente do <code>authSlice</code> (<code>thunkAPI.getState().auth.user.token</code>) &mdash; sem jamais precisar trafegar o token manualmente como prop pelos seus componentes React!</p>
+
+    <pre><code class="language-javascript">// frontend/src/slices/photoSlice.js — Publish (FormData), Like, Comment, Delete e Search
+import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import { photoService } from '../services/photoService';
+
+const initialState = {
+  photos: [],
+  photo: {},
+  error: null,
+  success: false,
+  loading: false,
+  message: null,
+};
+
+export const publishPhoto = createAsyncThunk('photo/publish', async (formData, thunkAPI) =&gt; {
+  const token = thunkAPI.getState().auth.user.token;
+  const data = await photoService.publishPhoto(formData, token);
+  if (data.errors) return thunkAPI.rejectWithValue(data.errors[0]);
+  return data;
+});
+
+export const likePhoto = createAsyncThunk('photo/like', async (photoId, thunkAPI) =&gt; {
+  const token = thunkAPI.getState().auth.user.token;
+  const data = await photoService.like(photoId, token);
+  if (data.errors) return thunkAPI.rejectWithValue(data.errors[0]);
+  return data;
+});
+
+export const commentPhoto = createAsyncThunk('photo/comment', async (commentData, thunkAPI) =&gt; {
+  const token = thunkAPI.getState().auth.user.token;
+  const data = await photoService.comment({ comment: commentData.comment }, commentData.id, token);
+  if (data.errors) return thunkAPI.rejectWithValue(data.errors[0]);
+  return data;
+});
+
+export const deletePhoto = createAsyncThunk('photo/delete', async (photoId, thunkAPI) =&gt; {
+  const token = thunkAPI.getState().auth.user.token;
+  const data = await photoService.deletePhoto(photoId, token);
+  if (data.errors) return thunkAPI.rejectWithValue(data.errors[0]);
+  return data;
+});
+
+export const searchPhotos = createAsyncThunk('photo/search', async (query, thunkAPI) =&gt; {
+  const token = thunkAPI.getState().auth.user.token;
+  return await photoService.searchPhotos(query, token);
+});
+
+export const photoSlice = createSlice({
+  name: 'photo',
+  initialState,
+  reducers: {
+    resetMessage: (state) =&gt; {
+      state.message = null;
+      state.error = null;
+    },
+  },
+  extraReducers: (builder) =&gt; {
+    builder
+      .addCase(publishPhoto.pending, (state) =&gt; {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(publishPhoto.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.success = true;
+        state.photo = action.payload;
+        // Immer converte .unshift() em uma atualização 100% imutável colocando a foto no topo do feed!
+        state.photos.unshift(action.payload);
+        state.message = 'Foto publicada com sucesso!';
+      })
+      .addCase(publishPhoto.rejected, (state, action) =&gt; {
+        state.loading = false;
+        state.error = action.payload;
+      })
+      .addCase(likePhoto.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.success = true;
+        // Atualiza tanto o detalhe da foto individual quanto o card correspondente no feed!
+        if (state.photo.likes) {
+          state.photo.likes.push(action.payload.userId);
+        }
+        state.photos.forEach((photo) =&gt; {
+          if (photo._id === action.payload.photoId) {
+            photo.likes.push(action.payload.userId);
+          }
+        });
+        state.message = action.payload.message;
+      })
+      .addCase(commentPhoto.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.success = true;
+        state.photo.comments.push(action.payload.comment);
+        state.message = action.payload.message;
+      })
+      .addCase(deletePhoto.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.success = true;
+        state.photos = state.photos.filter((photo) =&gt; photo._id !== action.payload.id);
+        state.message = action.payload.message;
+      })
+      .addCase(searchPhotos.pending, (state) =&gt; {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(searchPhotos.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.success = true;
+        state.photos = action.payload;
+      });
+  },
+});
+
+export const { resetMessage } = photoSlice.actions;
+export default photoSlice.reducer;</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>💡 Padrão de Limpeza de Mensagens (Custom Hook <code>useResetComponentMessage</code>):</strong> Como o estado do Redux é global, se você publicar uma foto e navegar rapidamente para outra página, a mensagem <code>"Foto publicada com sucesso!"</code> continuará na store. Por isso, no ReactGram encapsulamos a limpeza em um Custom Hook simples: <code>export const useResetComponentMessage = (dispatch) =&gt; () =&gt; setTimeout(() =&gt; dispatch(resetMessage()), 2500);</code> &mdash; além de chamar <code>dispatch(reset())</code> no <code>useEffect</code> ao montar páginas de Login e Registro!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. CONTEXT API VS. REDUX TOOLKIT                            -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react12-context-vs-rtk"></span>
+    <h2>4. Context API vs. Redux Toolkit: Critérios de Decisão Arquitetural</h2>
+    <p>Uma das perguntas mais frequentes em entrevistas de Front-end Pleno/Sênior é: <em>"Se o React já tem Context API + <code>useReducer</code> nativamente, por que projetos grandes ainda adotam Redux Toolkit?"</em></p>
+    <p>A resposta curta é que <strong>Context API é um mecanismo de Injeção de Dependências</strong>, enquanto o <strong>Redux Toolkit é um Gerenciador de Estado Global + Motor de Fluxos Assíncronos</strong>. Eles não são inimigos &mdash; cada um brilha em um tamanho e perfil de problema diferente!</p>
+
+    <h3>4.1 Tabela Comparativa: Context API (+ <code>useReducer</code>) vs. Redux Toolkit (RTK)</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério Arquitetural</th>
+                <th>Context API (+ <code>useReducer</code>)</th>
+                <th>Redux Toolkit (<code>@reduxjs/toolkit</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Propósito Principal</strong></td>
+                <td>Compartilhar dados de <strong>baixa frequência de mudança</strong> na árvore sem <em>Prop Drilling</em></td>
+                <td>Gerenciar estado global complexo com <strong>múltiplas entidades interdependentes</strong> e atualizações frequentes</td>
+            </tr>
+            <tr>
+                <td><strong>Granularidade de Re-render</strong></td>
+                <td>Quando <code>value</code> muda, <strong>TODOS</strong> os componentes que chamam <code>useContext</code> re-renderizam</td>
+                <td><strong><code>useSelector</code> granular:</strong> um componente só re-renderiza se a fatia exata selecionada mudar (<code>===</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Fluxos Assíncronos (HTTP)</strong></td>
+                <td>Exige escrever Custom Hooks manuais (<code>useFetch</code>, <code>useInsertDocument</code>)</td>
+                <td>Nativo via <strong><code>createAsyncThunk</code></strong> (<code>pending</code> / <code>fulfilled</code> / <code>rejected</code> + <code>rejectWithValue</code>) ou <strong>RTK Query</strong></td>
+            </tr>
+            <tr>
+                <td><strong>Imutabilidade</strong></td>
+                <td>Manual com spreads aninhados (<code>{ ...state, items: [...] }</code>)</td>
+                <td>Automática via <strong>Immer</strong> dentro de <code>createSlice</code></td>
+            </tr>
+            <tr>
+                <td><strong>Rastreabilidade &amp; Debug</strong></td>
+                <td>Apenas inspeção estática na aba <em>Components</em> do React DevTools</td>
+                <td><strong>Redux DevTools</strong> completo: log cronológico de todas as <em>actions</em>, <em>state diff</em> e <strong>Time-Travel Debugging</strong></td>
+            </tr>
+            <tr>
+                <td><strong>Tamanho no Bundle</strong></td>
+                <td><strong>0 KB</strong> (nativo do próprio React)</td>
+                <td>~12&ndash;15 KB gzipped (<code>@reduxjs/toolkit</code> + <code>react-redux</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Exemplos Ideais na Nossa Trilha</strong></td>
+                <td>Tema (<code>dark</code>/<code>light</code>), idioma (<code>i18n</code>), sessão de usuário em apps enxutos (<strong>MiniBlog &mdash; Módulo 10</strong>)</td>
+                <td>Redes sociais, dashboards complexos, e-commerces com carrinho + filtros + notificações + feed (<strong>ReactGram &mdash; Módulo 12</strong>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>4.2 Guia Rápido de Decisão (Fluxograma Mental)</h3>
+    <ul>
+        <li><strong>O estado pertence a apenas 1 componente ou a 1 pai e 1 filho direto?</strong> &rarr; Use <strong><code>useState</code></strong> (ou <strong><code>useReducer</code></strong> se houver várias regras de transição).</li>
+        <li><strong>O dado é global, mas muda raramente</strong> (tema visual, idioma, sessão do usuário logado)? &rarr; <strong>Context API</strong> é mais simples e adiciona zero dependências.</li>
+        <li><strong>O estado global muda com frequência, possui várias fatias interdependentes (<code>auth</code> + <code>user</code> + <code>photos</code> + <code>notifications</code>) ou exige histórico de auditoria no Redux DevTools?</strong> &rarr; <strong>Redux Toolkit</strong> é a escolha profissional certa!</li>
+    </ul>
+
+    <div class="callout-dica">
+        <p><strong>💡 Seletores Granulares no <code>useSelector</code>:</strong> Para aproveitar ao máximo a performance do Redux Toolkit, prefira selecionar exatamente o pedaço que o componente precisa &mdash; por exemplo, <code>const loading = useSelector((state) =&gt; state.photo.loading);</code> &mdash; em vez de desestruturar a store inteira de uma vez. Assim, quando um comentário for adicionado em <code>state.photo.photo</code>, componentes que observam apenas <code>state.auth.user</code> permanecem 100% intocados!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. BUILD COM VITE E DEPLOY GITHUB PAGES / VERCEL (306-316)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react12-build-deploy"></span>
+    <h2>5. Build de Produção com Vite e Deploy no GitHub Pages e Vercel (Seção 14 &mdash; Aulas 306 a 316)</h2>
+    <p>Código que roda apenas em <code>http://localhost:5173</code> ainda não resolve problemas reais. Na Seção 14 fechamos o ciclo profissional completo: <strong>compilar um bundle otimizado de produção</strong> com o Vite e <strong>publicar a SPA na nuvem</strong> sem quebrar rotas do React Router!</p>
+
+    <h3>5.1 Build de Produção com Vite (<code>npm run build</code>, <code>dist/</code> e Variáveis <code>VITE_*</code>)</h3>
+    <p>Quando você executa <strong><code>npm run build</code></strong>, o Vite aciona o empacotador <strong>Rollup</strong> para executar 4 transformações críticas na pasta <strong><code>dist/</code></strong>:</p>
+    <ol>
+        <li><strong>Transpilação &amp; Bundling:</strong> Converte JSX/ESM moderno em pacotes otimizados para navegadores;</li>
+        <li><strong>Tree-Shaking:</strong> Elimina funções e módulos importados que nunca foram efetivamente usados;</li>
+        <li><strong>Minificação + Content Hash:</strong> Comprime JS/CSS e renomeia os arquivos (ex.: <code>dist/assets/index-8f3a1c2d.js</code>) para habilitar <strong>cache agressivo em CDN</strong> sem risco de o usuário carregar versão antiga após um novo deploy;</li>
+        <li><strong>Injeção Estática de Variáveis <code>VITE_*</code>:</strong> Todas as referências a <code>import.meta.env.VITE_API_URL</code> são <strong>substituídas em tempo de build</strong> pelos valores configurados no <code>.env.production</code> ou no painel da plataforma (Vercel/GitHub Secrets).</li>
+    </ol>
+
+    <pre><code class="language-bash"># 1. Gera a pasta otimizada dist/ pronta para produção
+npm run build
+
+# 2. Sobe um servidor local servindo a pasta dist/ para testar ANTES do deploy!
+npm run preview</code></pre>
+
+    <h3>5.2 Deploy no GitHub Pages (<code>vite.config.js</code>, GitHub Actions / <code>gh-pages</code> e Rotas SPA)</h3>
+    <p>Quando você publica um repositório no <strong>GitHub Pages de Projeto</strong>, a URL final <strong>não</strong> fica na raiz <code>/</code>, mas em um subcaminho: <code>https://&lt;seu-usuario&gt;.github.io/&lt;nome-do-repositorio&gt;/</code>. Por isso, há <strong>3 passos indispensáveis</strong>:</p>
+
+    <h4>Passo 1 &mdash; Configurar <code>base</code> no <code>vite.config.js</code></h4>
+    <pre><code class="language-javascript">// vite.config.js — Obrigatório para GitHub Pages de projeto!
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+
+export default defineConfig({
+  plugins: [react()],
+  // Substitua pelo nome EXATO do seu repositório no GitHub (com barras no início e fim!)
+  base: '/reactgram-frontend/',
+});</code></pre>
+
+    <h4>Passo 2 &mdash; Publicar (Via GitHub Actions Oficial ou pacote <code>gh-pages</code>)</h4>
+    <p>A documentação oficial do Vite recomenda o <strong>GitHub Actions</strong> (CI/CD automático a cada <code>git push</code> na branch <code>main</code> &mdash; habilite <em>Settings &rarr; Pages &rarr; Source: GitHub Actions</em>):</p>
+
+    <pre><code class="language-yaml"># .github/workflows/deploy.yml — Deploy automático Vite → GitHub Pages
+name: Deploy SPA no GitHub Pages
+
+on:
+  push:
+    branches: ['main']
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: 'npm'
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: './dist'
+      - id: deployment
+        uses: actions/deploy-pages@v4</code></pre>
+
+    <p><em>(Alternativa rápida via CLI local com <code>npm install -D gh-pages</code>: adicione <code>"predeploy": "npm run build"</code> e <code>"deploy": "gh-pages -d dist"</code> em <code>package.json</code> e rode <code>npm run deploy</code>.)</em></p>
+
+    <h4>Passo 3 &mdash; Lidando com Sub-rotas SPA no GitHub Pages</h4>
+    <p>Como o GitHub Pages é um servidor de arquivos estáticos puro que <strong>não suporta rewrites server-side</strong>, apertar <code>F5</code> em <code>/reactgram-frontend/photos/123</code> gera um <strong>404 Not Found</strong>. As duas saídas oficiais no GitHub Pages são:</p>
+    <ul>
+        <li>Usar <strong><code>&lt;HashRouter&gt;</code></strong> do <code>react-router-dom</code> (URLs ficam <code>/#/photos/123</code>, funcionando 100% sem configuração de servidor); <strong>ou</strong></li>
+        <li>Copiar <code>dist/index.html</code> para <code>dist/404.html</code> no passo de build (fallback SPA simples).</li>
+    </ul>
+
+    <h3>5.3 Deploy Profissional na Vercel (<code>vercel.json</code> com Rewrites para <code>&lt;BrowserRouter&gt;</code>)</h3>
+    <p>Para aplicações React modernas com <strong><code>&lt;BrowserRouter&gt;</code></strong> (URLs limpas <code>/photos/123</code>, <code>/search?q=praia</code>), a <strong>Vercel</strong> oferece experiência de classe mundial:</p>
+    <ul>
+        <li>Conecta direto ao repositório GitHub com deploy automático a cada <code>git push</code>;</li>
+        <li>Gera <strong>Preview URLs isoladas</strong> para cada Pull Request;</li>
+        <li>Gerencia <strong>Environment Variables</strong> (<code>VITE_API_URL</code>, <code>VITE_UPLOADS_URL</code>) por ambiente (<em>Production</em>, <em>Preview</em>, <em>Development</em>) via painel web com HTTPS automático;</li>
+        <li>Suporta nativamente <strong>Rewrites na CDN Edge</strong> via arquivo <strong><code>vercel.json</code></strong> na raiz do projeto:</li>
+    </ul>
+
+    <pre><code class="language-json">{
+  "rewrites": [
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}</code></pre>
+
+    <p><strong>Por que o <code>vercel.json</code> acima resolve o erro 404 do F5?</strong><br>
+    Quando o usuário acessa diretamente <code>https://meu-reactgram.vercel.app/photos/64f9a1</code> ou recarrega a aba, o arquivo físico <code>/photos/64f9a1</code> não existe na pasta <code>dist/</code>. A regra <code>rewrites</code> instrui a CDN da Vercel a entregar <code>/index.html</code> mantendo a URL intacta na barra de endereços; o React carrega, o <code>&lt;BrowserRouter&gt;</code> lê <code>/photos/64f9a1</code> e renderiza imediatamente a página <code>&lt;Photo /&gt;</code>!</p>
+
+    <h3>5.4 Tabela Comparativa: GitHub Pages vs. Vercel para SPAs React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério</th>
+                <th>GitHub Pages</th>
+                <th>Vercel</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Tipo de Hospedagem</strong></td>
+                <td>Estático puro atrelado a repositórios GitHub</td>
+                <td>Edge CDN moderna com suporte nativo a SPAs, Rewrites e Serverless Functions</td>
+            </tr>
+            <tr>
+                <td><strong>Configuração de Caminho (<code>base</code>)</strong></td>
+                <td>Exige <code>base: '/nome-do-repo/'</code> no <code>vite.config.js</code> (para páginas de projeto)</td>
+                <td>Roda direto na raiz <code>/</code> (sem alterar <code>base</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Suporte a <code>&lt;BrowserRouter&gt;</code> (F5 em sub-rotas)</strong></td>
+                <td><strong>Limitado</strong> &mdash; exige <code>&lt;HashRouter&gt;</code> ou fallback com <code>404.html</code></td>
+                <td><strong>Nativo e limpo</strong> &mdash; basta 1 arquivo <code>vercel.json</code> com <code>rewrites</code></td>
+            </tr>
+            <tr>
+                <td><strong>Variáveis de Ambiente (<code>VITE_*</code>)</strong></td>
+                <td>Via <em>GitHub Actions Secrets/Variables</em> no workflow YAML</td>
+                <td>Painel visual dedicado por ambiente (<em>Prod / Preview / Dev</em>)</td>
+            </tr>
+            <tr>
+                <td><strong>Preview de Pull Requests</strong></td>
+                <td>Não nativo</td>
+                <td><strong>Automático</strong> (cada PR ganha sua própria URL HTTPS de teste!)</td>
+            </tr>
+            <tr>
+                <td><strong>Custo (Projetos Pessoais/Portfólio)</strong></td>
+                <td>Gratuito (repositórios públicos)</td>
+                <td>Plano Hobby gratuito e generoso</td>
+            </tr>
+            <tr>
+                <td><strong>Quando Escolher</strong></td>
+                <td>Documentações estáticas, landing pages simples e demos abertas no GitHub</td>
+                <td><strong>Padrão ouro</strong> para aplicações React SPA com rotas dinâmicas, portfólios e apps conectados a APIs</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Checklist Anti-Tela Branca no Deploy (Os 3 Erros Mais Comuns):</strong></p>
+        <ol>
+            <li><strong>Tela branca com 404 nos arquivos <code>/assets/index-*.js</code> no GitHub Pages:</strong> Você esqueceu de definir <code>base: '/nome-exato-do-repo/'</code> no <code>vite.config.js</code>!</li>
+            <li><strong>404 ao apertar F5 em <code>/photos/123</code> na Vercel:</strong> Você esqueceu de criar o <code>vercel.json</code> com <code>rewrites</code> na raiz do projeto (junto ao <code>package.json</code>)!</li>
+            <li><strong>API continua chamando <code>http://localhost:5000</code> em produção:</strong> Você esqueceu de cadastrar <code>VITE_API_URL</code> nas <em>Environment Variables</em> da Vercel/GitHub Actions e disparar um novo build (lembre-se: variáveis <code>VITE_*</code> são injetadas no momento do <code>npm run build</code>!).</li>
+        </ol>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 6. LABORATÓRIO PRÁTICO: MINI-FEED RTK + UPLOAD & DEPLOY     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react12-lab"></span>
+    <div class="lab-section">
+        <h2>6. Laboratório Prático Guiado: Mini-Feed RTK + Upload <code>FormData</code> &amp; Deploy SPA</h2>
+        <p>Para encerrar a trilha <strong>React Frontend</strong> com chave de ouro, vamos construir e publicar um <strong>Mini-Feed com Redux Toolkit + Upload via <code>FormData</code> + Roteamento SPA</strong> pronto para deploy real na <strong>Vercel</strong> (ou <strong>GitHub Pages</strong>).</p>
+
+        <h3>6.1 Roteiro Passo a Passo do Laboratório</h3>
+        <ol>
+            <li>
+                <p><strong>Scaffold do Projeto:</strong></p>
+                <pre><code class="language-bash">npm create vite@latest reactgram-mini-lab -- --template react
+cd reactgram-mini-lab
+npm install @reduxjs/toolkit react-redux react-router-dom</code></pre>
+            </li>
+            <li>
+                <p><strong>Arquitetura de Pastas:</strong></p>
+                <pre><code class="language-text">reactgram-mini-lab/
+├── vercel.json                # Rewrites SPA para &lt;BrowserRouter&gt; na Vercel
+├── .env.example               # Modelo de variáveis VITE_API_URL
+└── src/
+    ├── store.js               # configureStore({ reducer: { feed } })
+    ├── utils/config.js        # requestConfig (JSON vs FormData + Bearer JWT)
+    ├── slices/feedSlice.js    # createSlice + createAsyncThunk + rejectWithValue + Immer
+    └── App.jsx                # Rotas (/ e /posts/:id), formulário FormData e feed reativo</code></pre>
+            </li>
+        </ol>
+
+        <h3>6.2 Slice Completo do Mini-Feed (<code>src/slices/feedSlice.js</code>)</h3>
+        <pre><code class="language-javascript">// src/slices/feedSlice.js — Fluxo completo RTK (GET, POST com FormData, Like otimizado e Erro controlado)
+import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import { api, requestConfig } from '../utils/config';
+
+const initialState = {
+  posts: [],
+  loading: false,
+  error: null,
+  message: null,
+};
+
+// 1. Thunk GET — Carrega posts iniciais (fallback para JSONPlaceholder se API local não estiver no ar)
+export const fetchFeed = createAsyncThunk('feed/fetch', async (_, thunkAPI) =&gt; {
+  try {
+    const res = await fetch(`${api}/posts?_limit=6`, requestConfig('GET', null));
+    if (!res.ok) return thunkAPI.rejectWithValue('Não foi possível carregar o feed.');
+    const data = await res.json();
+    return data.map((p) =&gt; ({
+      id: p.id,
+      title: p.title,
+      imagePreview: `https://picsum.photos/seed/reactgram-${p.id}/600/360`,
+      likes: Math.floor(Math.random() * 25),
+      likedByMe: false,
+    }));
+  } catch {
+    return thunkAPI.rejectWithValue('Falha de rede ao conectar na API.');
+  }
+});
+
+// 2. Thunk POST com FormData — Demonstra envio multipart real via requestConfig(..., image = true)
+export const publishMiniPost = createAsyncThunk(
+  'feed/publish',
+  async ({ title, file }, thunkAPI) =&gt; {
+    if (!title.trim()) {
+      return thunkAPI.rejectWithValue('O título da publicação é obrigatório.');
+    }
+
+    const formData = new FormData();
+    formData.append('title', title.trim());
+    if (file) formData.append('image', file);
+
+    // ⚠️ Inspecione na aba Network do DevTools: o navegador gera `multipart/form-data; boundary=...`!
+    const config = requestConfig('POST', formData, null, true);
+
+    try {
+      await fetch(`${api}/posts`, config);
+      // Retorna objeto serializável para o Immer adicionar no topo do feed
+      return {
+        id: Date.now(),
+        title: title.trim(),
+        imagePreview: file
+          ? URL.createObjectURL(file)
+          : `https://picsum.photos/seed/${Date.now()}/600/360`,
+        likes: 0,
+        likedByMe: false,
+      };
+    } catch {
+      return thunkAPI.rejectWithValue('Erro ao enviar a publicação multipart.');
+    }
+  }
+);
+
+const feedSlice = createSlice({
+  name: 'feed',
+  initialState,
+  reducers: {
+    // Ação síncrona usando Immer para alternar like instantaneamente
+    toggleLike: (state, action) =&gt; {
+      const post = state.posts.find((p) =&gt; p.id === action.payload);
+      if (post) {
+        post.likedByMe = !post.likedByMe;
+        post.likes += post.likedByMe ? 1 : -1;
+      }
+    },
+    clearFeedback: (state) =&gt; {
+      state.message = null;
+      state.error = null;
+    },
+  },
+  extraReducers: (builder) =&gt; {
+    builder
+      .addCase(fetchFeed.pending, (state) =&gt; {
+        state.loading = true;
+        state.error = null;
+      })
+      .addCase(fetchFeed.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.posts = action.payload;
+      })
+      .addCase(fetchFeed.rejected, (state, action) =&gt; {
+        state.loading = false;
+        state.error = action.payload;
+      })
+      .addCase(publishMiniPost.pending, (state) =&gt; {
+        state.loading = true;
+        state.error = null;
+        state.message = null;
+      })
+      .addCase(publishMiniPost.fulfilled, (state, action) =&gt; {
+        state.loading = false;
+        state.posts.unshift(action.payload); // Immer mantém imutabilidade!
+        state.message = 'Publicação criada com sucesso!';
+      })
+      .addCase(publishMiniPost.rejected, (state, action) =&gt; {
+        state.loading = false;
+        state.error = action.payload;
+      });
+  },
+});
+
+export const { toggleLike, clearFeedback } = feedSlice.actions;
+export default feedSlice.reducer;</code></pre>
+
+        <h3>6.3 Checklist de Verificação do Deploy em Produção</h3>
+        <ol>
+            <li><strong>Configure <code>.env.local</code>:</strong> defina <code>VITE_API_URL=https://jsonplaceholder.typicode.com</code> (ou a URL real da sua API Express do ReactGram).</li>
+            <li><strong>Valide o Header Multipart no DevTools:</strong> abra <em>F12 &rarr; Network</em>, publique uma foto selecionando um <code>.png</code>/<code>.jpg</code> e confirme que a requisição <code>POST</code> foi enviada com <code>Content-Type: multipart/form-data; boundary=----...</code>.</li>
+            <li><strong>Teste o Build Localmente:</strong> execute <code>npm run build</code> seguido de <code>npm run preview</code> e verifique se não há erros no console.</li>
+            <li><strong>Adicione <code>vercel.json</code></strong> com o bloco <code>rewrites</code> na raiz, suba o repositório no GitHub e importe na <strong>Vercel</strong> (configurando <code>VITE_API_URL</code> nas <em>Environment Variables</em>).</li>
+            <li><strong>Teste de Ouro do SPA em Produção:</strong> navegue até a rota dinâmica <code>/posts/1</code> no domínio <code>.vercel.app</code> e pressione <strong><code>F5</code> (Recarregar)</strong> &mdash; a página deve carregar normalmente com status HTTP <strong>200</strong>, sem nenhum erro 404!</li>
+        </ol>
+
+        <div class="callout-dica">
+            <p><strong>🏆 Checklist Final de Domínio &mdash; Módulo 12 &amp; Conclusão da Trilha React Frontend:</strong></p>
+            <ul>
+                <li>Entendo o fluxo completo <strong>MERN</strong> (CORS, JWT <code>Bearer</code> + <code>authGuard</code>, Multer + <code>FormData</code>) e sei por que <strong>nunca</strong> devo definir <code>Content-Type: multipart/form-data</code> manualmente no <code>fetch()</code>?</li>
+                <li>Sei estruturar uma aplicação escalável com <strong>Redux Toolkit</strong> (<code>configureStore</code>, <code>createSlice</code> com Immer, <code>createAsyncThunk</code> com <code>rejectWithValue</code>, <code>extraReducers</code> via <code>builder.addCase</code> e <code>thunkAPI.getState()</code>)?</li>
+                <li>Consigo justificar tecnicamente quando escolher <strong>Context API</strong> versus <strong>Redux Toolkit</strong> em um projeto real?</li>
+                <li>Sei gerar builds otimizados com Vite (<code>npm run build</code> / <code>npm run preview</code>), configurar variáveis <code>VITE_*</code> e publicar SPAs sem erro 404 tanto no <strong>GitHub Pages</strong> (<code>base</code> + Actions / <code>HashRouter</code>) quanto na <strong>Vercel</strong> (<code>vercel.json</code> <code>rewrites</code>)?</li>
+            </ul>
+        </div>
+    </div>
+</section>

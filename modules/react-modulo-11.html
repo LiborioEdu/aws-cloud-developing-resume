@@ -1,0 +1,1223 @@
+<span class="anchor" id="react-modulo-11"></span>
+<section data-module-id="react-modulo-11">
+    <h1>11. Guia Completo dos Hooks do React</h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. REGRAS DOS HOOKS, useState E useReducer (AULAS 167-171)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react11-regras-usestate-usereducer"></span>
+    <h2>1. Regras dos Hooks, <code>useState</code> Avançado e <code>useReducer</code> com Actions (Aulas 167 a 171)</h2>
+    <p>Nos módulos anteriores você já utilizou Hooks no dia a dia (<code>useState</code>, <code>useEffect</code>, <code>useRef</code>, <code>useContext</code>, <code>useReducer</code>). Agora, na <strong>Seção 11</strong>, damos um salto de nível: vamos compreender <strong>como os Hooks funcionam por baixo dos panos</strong> no motor do React (<em>React Fiber</em>), dominar todos os <strong>10 Hooks fundamentais da biblioteca</strong>, aprender quando <strong>otimizar performance</strong> (e quando <strong>não</strong> otimizar!) e eliminar de vez os bugs mais traiçoeiros da carreira React (<em>stale closures</em>, loops infinitos, <em>memory leaks</em> e <em>over-memoization</em>).</p>
+
+    <h3>1.1 Por Que Existem as 2 Regras dos Hooks? (Arquitetura Interna no React Fiber)</h3>
+    <p>Muita gente decora as "Regras dos Hooks" sem entender o motivo técnico real por trás delas. Entender o modelo mental interno torna a regra impossível de esquecer:</p>
+    <p>Internamente, o React <strong>não identifica seus Hooks pelo nome da variável</strong> (<code>const [email, setEmail] = useState('')</code>). Quando o JavaScript executa sua função de componente, o React vê apenas chamadas sequenciais a funções (<code>useState</code>, <code>useState</code>, <code>useEffect</code>, <code>useRef</code>). Para saber qual estado pertence a qual chamada entre uma renderização e outra, o React armazena os estados em uma <strong>lista ligada ordenada (Linked List)</strong> dentro do nó <strong>Fiber</strong> daquele componente:</p>
+
+    <pre><code class="language-text">Render 1 (Montagem):
+  Posição 0 → useState('')          // Célula 0: email = ''
+  Posição 1 → useState(true)        // Célula 1: isOpen = true
+  Posição 2 → useEffect(syncTitle)  // Célula 2: efeito do título
+
+Render 2 (CORROMPIDO — se alguém colocou a Posição 0 dentro de um `if (false)`):
+  Posição 0 → PULADA!
+  Posição 1 → useState(true)        // ❌ Lê a Célula 0 (email = '') em vez de `isOpen`!
+  Posição 2 → useEffect(syncTitle)  // ❌ Lê a Célula 1 (boolean) como se fosse efeito → CRASH!</code></pre>
+
+    <p>É exatamente por causa dessa lista ligada indexada pela <strong>ordem de execução</strong> que existem as <strong>2 Regras Invioláveis dos Hooks</strong>:</p>
+    <ol>
+        <li><strong>Regra 1 &mdash; Chame Hooks apenas no nível superior (<em>Top-Level Only</em>):</strong> Nunca invoque Hooks dentro de condicionais (<code>if/else</code>), laços (<code>for</code>, <code>while</code>, <code>.map()</code>), callbacks de eventos (<code>onClick</code>) ou <strong>após um <code>return</code> condicional precoce</strong> (ex.: <code>if (loading) return &lt;p&gt;Carregando...&lt;/p&gt;; useEffect(...)</code>).</li>
+        <li><strong>Regra 2 &mdash; Chame Hooks apenas em funções React:</strong> Invoque Hooks exclusivamente dentro de <strong>Componentes Funcionais React</strong> (PascalCase) ou dentro de <strong>Custom Hooks</strong> (funções cujo nome começa obrigatoriamente com <code>use</code>, como <code>usePrevious</code> ou <code>useFetch</code>). Nunca chame Hooks em funções utilitárias JavaScript comuns.</li>
+    </ol>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Clássica &mdash; Early Return Antes de um Hook:</strong> Um erro muito comum é escrever <code>if (!user) return &lt;Navigate to="/login" /&gt;;</code> na linha 10 do componente e declarar um <code>useEffect</code> ou <code>useMemo</code> na linha 15. Quando <code>user</code> mudar de <code>null</code> para um objeto válido, o número de Hooks executados muda entre renders e o React dispara o erro fatal: <em>"Rendered more hooks than during the previous render"</em>. <strong>Sempre declare TODOS os Hooks no topo absoluto do componente</strong> antes de qualquer <code>return</code> condicional!</p>
+    </div>
+
+    <h3>1.2 <code>useState</code> Avançado: Snapshots, Automatic Batching e Lazy Initializer (Aulas 168 e 169)</h3>
+    <p>Um <code>useState</code> guarda um valor persistente entre renderizações e retorna a tupla <code>[valorAtual, funcaoSetter]</code>. Ao dominar três comportamentos internos do <code>useState</code>, você evita 90% dos bugs de estado assíncrono:</p>
+    <ol>
+        <li><strong>Estado como <em>Snapshot</em> + Functional Updates (<code>prev =&gt; ...</code>):</strong> Em uma mesma renderização, a variável de estado é uma constante congelada (<em>snapshot</em>). Chamar <code>setCount(count + 1)</code> três vezes seguidas lê o mesmo <code>count</code> (ex.: <code>0 + 1</code>, <code>0 + 1</code>, <code>0 + 1</code>), resultando em <code>1</code> em vez de <code>3</code>. Usando a forma funcional <strong><code>setCount((prev) =&gt; prev + 1)</code></strong>, o React enfileira cada função na fila de atualizações e entrega o valor mais recente para a próxima, resultando corretamente em <code>3</code>.</li>
+        <li><strong>Automatic Batching (React 18+):</strong> Quando você chama múltiplos <code>setState</code> dentro do mesmo evento &mdash; e, a partir do React 18, também dentro de <code>setTimeout</code>, Promises (<code>fetch().then()</code>) e event listeners nativos &mdash; o React <strong>agrupa (faz batch) todas as atualizações em um único re-render</strong> no final do bloco, evitando repinturas desnecessárias.</li>
+        <li><strong>Lazy Initializer (<code>useState(() =&gt; ...)</code>):</strong> Se o estado inicial depende de algo custoso (ler <code>localStorage.getItem(...)</code> e fazer <code>JSON.parse()</code>, ou gerar uma lista grande), passar <code>useState(loadFromStorage())</code> executa <code>loadFromStorage()</code> em <strong>toda re-renderização</strong> (e descarta o retorno depois da primeira!). Passando a <strong>referência da função</strong> &mdash; <code>useState(() =&gt; loadFromStorage())</code> &mdash; o React a executa <strong>somente uma vez</strong>, na montagem inicial.</li>
+    </ol>
+
+    <pre><code class="language-jsx">// Exemplo avançado de useState: Lazy Initializer + Automatic Batching + Functional Update
+import { useState } from 'react';
+
+function loadSavedCount() {
+  console.log('Lendo localStorage (só executa 1x na montagem!)');
+  const saved = localStorage.getItem('lab_counter');
+  return saved ? Number(saved) : 0;
+}
+
+export function AdvancedUseStateDemo() {
+  // ✅ Lazy Initializer: passa a função, NÃO `loadSavedCount()`
+  const [count, setCount] = useState(() =&gt; loadSavedCount());
+  const [lastUpdated, setLastUpdated] = useState('Nunca');
+
+  const handleTripleIncrement = () =&gt; {
+    // ✅ Functional Updates: enfileira +1, +1, +1 corretamente (soma +3!)
+    // ✅ Automatic Batching: esses 4 setters disparam APENAS 1 único re-render!
+    setCount((prev) =&gt; prev + 1);
+    setCount((prev) =&gt; prev + 1);
+    setCount((prev) =&gt; prev + 1);
+    setLastUpdated(new Date().toLocaleTimeString('pt-BR'));
+  };
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;Contador: &lt;strong&gt;{count}&lt;/strong&gt; (última atualização: {lastUpdated})&lt;/p&gt;
+      &lt;button onClick={handleTripleIncrement}&gt;Somar +3 (Batching)&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <h3>1.3 <code>useReducer</code>: Estado Complexo, Reducers Puros e Ações (<code>type</code> + <code>payload</code>) (Aulas 170 e 171)</h3>
+    <p>Enquanto o <code>useState</code> altera o estado diretamente via <code>setValue(novoValor)</code>, o <strong><code>useReducer</code></strong> centraliza <strong>todas as regras de transição de estado</strong> em uma única função pura chamada <strong>reducer</strong>:</p>
+    <pre><code class="language-jsx">const [state, dispatch] = useReducer(reducerFn, initialState, initFn?);</code></pre>
+    <ul>
+        <li><strong><code>reducerFn(state, action)</code>:</strong> Deve ser uma função JavaScript <strong>100% pura</strong> &mdash; para o mesmo <code>state</code> e a mesma <code>action</code>, deve sempre retornar exatamente o mesmo próximo estado, sem mutar <code>state</code> diretamente (nada de <code>state.push(...)</code>), sem chamar APIs e sem usar <code>Math.random()</code> ou <code>Date.now()</code> dentro dela (gere IDs/timestamps <em>antes</em> de chamar <code>dispatch</code> e envie no <code>payload</code>).</li>
+        <li><strong><code>dispatch(action)</code>:</strong> Função estável (nunca muda de referência entre renders &mdash; o React garante!) usada para "despachar" a intenção do usuário no formato convencional <code>{ type: 'NOME_DA_ACAO', payload: dados }</code>.</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Aulas 170–171: Gerenciador de Tarefas com useReducer (type + payload)
+import { useReducer, useState } from 'react';
+
+const initialTasks = [
+  { id: 1, text: 'Dominar o ciclo de vida do useEffect', done: false },
+  { id: 2, text: 'Aprender quando usar useReducer vs useState', done: true },
+];
+
+// Função pura: pode até ser exportada e testada unitariamente sem montar React!
+function taskReducer(state, action) {
+  switch (action.type) {
+    case 'ADD':
+      return [
+        ...state,
+        { id: action.payload.id, text: action.payload.text, done: false },
+      ];
+
+    case 'TOGGLE':
+      return state.map((task) =&gt;
+        task.id === action.payload ? { ...task, done: !task.done } : task
+      );
+
+    case 'DELETE':
+      return state.filter((task) =&gt; task.id !== action.payload);
+
+    case 'CLEAR_COMPLETED':
+      return state.filter((task) =&gt; !task.done);
+
+    default:
+      // Boa prática: retornar o estado atual (ou lançar erro em dev) para ações desconhecidas
+      return state;
+  }
+}
+
+export function HookUseReducerDemo() {
+  const [taskText, setTaskText] = useState('');
+  const [tasks, dispatchTasks] = useReducer(taskReducer, initialTasks);
+
+  const handleSubmit = (e) =&gt; {
+    e.preventDefault();
+    const cleaned = taskText.trim();
+    if (!cleaned) return;
+
+    // ID gerado fora do reducer para manter `taskReducer` 100% puro e previsível
+    dispatchTasks({
+      type: 'ADD',
+      payload: { id: Date.now(), text: cleaned },
+    });
+
+    setTaskText('');
+  };
+
+  return (
+    &lt;section&gt;
+      &lt;form onSubmit={handleSubmit}&gt;
+        &lt;input
+          type="text"
+          value={taskText}
+          onChange={(e) =&gt; setTaskText(e.target.value)}
+          placeholder="Nova tarefa..."
+        /&gt;
+        &lt;button type="submit"&gt;Adicionar&lt;/button&gt;
+        &lt;button
+          type="button"
+          onClick={() =&gt; dispatchTasks({ type: 'CLEAR_COMPLETED' })}
+        &gt;
+          Limpar Concluídas
+        &lt;/button&gt;
+      &lt;/form&gt;
+
+      &lt;ul&gt;
+        {tasks.map((task) =&gt; (
+          &lt;li
+            key={task.id}
+            style={{ textDecoration: task.done ? 'line-through' : 'none', cursor: 'pointer' }}
+            onClick={() =&gt; dispatchTasks({ type: 'TOGGLE', payload: task.id })}
+            onDoubleClick={() =&gt; dispatchTasks({ type: 'DELETE', payload: task.id })}
+            title="Clique para marcar/desmarcar | Duplo clique para excluir"
+          &gt;
+            {task.text}
+          &lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+    &lt;/section&gt;
+  );
+}</code></pre>
+
+    <h3>1.4 Tabela Comparativa: Quando Escolher <code>useState</code> vs. <code>useReducer</code>?</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério</th>
+                <th><code>useState</code></th>
+                <th><code>useReducer</code></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Formato do dado</strong></td>
+                <td>Primitivos simples (<code>string</code>, <code>number</code>, <code>boolean</code>) ou objetos pequenos independentes</td>
+                <td>Objetos/arrays complexos com vários subcampos que mudam juntos (<code>loading</code>, <code>data</code>, <code>error</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Quantidade de transições</strong></td>
+                <td>1 ou 2 formas simples de alterar o valor</td>
+                <td>Múltiplas operações de negócio (<code>ADD</code>, <code>TOGGLE</code>, <code>DELETE</code>, <code>RESET</code>, <code>SORT</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Legibilidade</strong></td>
+                <td>Conciso e direto no próprio handler</td>
+                <td>Desacopla <strong>"o que aconteceu"</strong> (<code>dispatch({ type })</code>) de <strong>"como o estado muda"</strong> (<code>reducer</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Testabilidade</strong></td>
+                <td>Requer testar o componente inteiro renderizado</td>
+                <td>A função <code>reducer(state, action)</code> é JS puro &mdash; testável em milissegundos com Vitest/Jest</td>
+            </tr>
+            <tr>
+                <td><strong>Estabilidade do setter</strong></td>
+                <td><code>setState</code> tem referência estável</td>
+                <td><code>dispatch</code> tem referência estável (excelente para passar via Context ou filhos com <code>React.memo</code>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. useEffect, CLEANUP E STRICTMODE (AULAS 172 A 175)        -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react11-useeffect-cleanup"></span>
+    <h2>2. <code>useEffect</code>: Dependências, Cleanup contra Memory Leaks e <code>StrictMode</code> (Aulas 172 a 175)</h2>
+    <p>Componentes React devem ser <strong>puros durante a renderização</strong>: recebem <code>props</code> e <code>state</code> e devolvem JSX. Tudo o que "escapa" do mundo puro do React para conversar com <strong>sistemas externos</strong> &mdash; chamadas HTTP (<code>fetch</code>), temporizadores (<code>setInterval</code>/<code>setTimeout</code>), ouvintes do navegador (<code>window.addEventListener</code>), WebSockets, Firestore (<code>onSnapshot</code>), manipulação direta de <code>document.title</code> ou <code>localStorage</code> &mdash; é um <strong>Efeito Colateral (<em>Side Effect</em>)</strong> e pertence ao <strong><code>useEffect</code></strong>.</p>
+
+    <h3>2.1 Os 3 Modos do Array de Dependências do <code>useEffect</code></h3>
+    <p>O comportamento do <code>useEffect</code> é controlado pelo seu segundo argumento (o array de dependências), onde o React compara cada item entre renders usando <strong><code>Object.is(prevDep, nextDep)</code></strong>:</p>
+    <table>
+        <thead>
+            <tr>
+                <th>Sintaxe</th>
+                <th>Quando Executa?</th>
+                <th>Caso de Uso Real</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>useEffect(fn)</code></strong> <em>(sem array)</em></td>
+                <td>Após a montagem <strong>e após TODOS os re-renders</strong> do componente</td>
+                <td>Raro em produção (ex.: telemetria/contador de renders com <code>useRef</code>). <strong>Perigoso</strong> se chamar <code>setState</code> dentro!</td>
+            </tr>
+            <tr>
+                <td><strong><code>useEffect(fn, [])</code></strong> <em>(array vazio)</em></td>
+                <td><strong>Apenas 1 vez</strong> após a montagem inicial (<em>Mount</em>)</td>
+                <td>Fetch inicial de dados estáticos, conectar WebSocket/Firebase Auth, registrar listeners globais (<code>keydown</code>, <code>resize</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>useEffect(fn, [a, b])</code></strong> <em>(com dependências)</em></td>
+                <td>Na montagem inicial <strong>e sempre que <code>a</code> ou <code>b</code> mudarem</strong></td>
+                <td>Buscar produto ao mudar <code>:id</code> da URL, refazer busca ao mudar <code>query</code>, sincronizar tema no <code>localStorage</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>2.2 Função de Cleanup Contra <em>Memory Leaks</em> (Aula 175)</h3>
+    <p>Sempre que um efeito inicia um processo que continua vivo em segundo plano (timer, listener de janela, requisição HTTP lenta ou assinatura de banco de dados), ele <strong>precisa retornar uma função de limpeza (<em>cleanup</em>)</strong>:</p>
+
+    <pre><code class="language-text">Fluxo do Cleanup no React:
+  1. Dependência muda:  [Cleanup do efeito ANTERIOR] ──► [Executa NOVO efeito]
+  2. Componente desmonta (usuário muda de rota): [Cleanup do último efeito]</code></pre>
+
+    <p>Veja dois padrões obrigatórios de produção: cancelando <strong>timers</strong> (<code>clearTimeout</code>/<code>clearInterval</code>) e cancelando <strong>requisições HTTP obsoletas</strong> com <code>AbortController</code> (prevenindo <em>Race Conditions</em> quando o usuário digita rápido ou troca de página):</p>
+
+    <pre><code class="language-jsx">// Aula 175: Cleanup obrigatório de Timer + Cleanup de Fetch com AbortController
+import { useEffect, useState } from 'react';
+
+export function UserProfileWatcher({ userId }) {
+  const [profile, setProfile] = useState(null);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+
+  // Exemplo 1: Cleanup de setInterval (sem isso, cada troca de rota acumula timers fantasmas!)
+  useEffect(() =&gt; {
+    const intervalId = setInterval(() =&gt; {
+      // ✅ Functional update evita Stale Closure!
+      setElapsedSeconds((prev) =&gt; prev + 1);
+    }, 1000);
+
+    // Cleanup: cancela o intervalo ao desmontar o componente
+    return () =&gt; {
+      clearInterval(intervalId);
+    };
+  }, []);
+
+  // Exemplo 2: Cleanup de requisição HTTP com AbortController (evita Race Condition!)
+  useEffect(() =&gt; {
+    const controller = new AbortController();
+
+    async function loadUser() {
+      try {
+        const res = await fetch(`https://jsonplaceholder.typicode.com/users/${userId}`, {
+          signal: controller.signal,
+        });
+        const data = await res.json();
+        setProfile(data);
+      } catch (err) {
+        // Ignora erro intencional de cancelamento quando userId muda antes da resposta chegar
+        if (err.name !== 'AbortError') {
+          console.error('Erro ao buscar usuário:', err);
+        }
+      }
+    }
+
+    loadUser();
+
+    // Se `userId` mudar de 1 para 2 antes da resposta de 1 chegar, aborta a requisição antiga!
+    return () =&gt; controller.abort();
+  }, [userId]);
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;Tempo nesta tela: {elapsedSeconds}s&lt;/p&gt;
+      &lt;p&gt;Usuário ativo: {profile ? profile.name : 'Carregando...'}&lt;/p&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <h3>2.3 Por Que o <code>useEffect</code> Roda DUAS VEZES em Desenvolvimento? (<code>&lt;React.StrictMode&gt;</code>)</h3>
+    <p>Se você colocou um <code>console.log</code> dentro de um <code>useEffect(..., [])</code> no React 18/19 rodando <code>npm run dev</code> e viu a mensagem aparecer <strong>duas vezes</strong>, calma: <strong>isso não é um bug!</strong></p>
+    <p>Em modo de desenvolvimento (<code>StrictMode</code> ativo no <code>main.jsx</code>), o React executa intencionalmente um ciclo extra de verificação de resiliência:</p>
+
+    <pre><code class="language-text">[StrictMode em DEV]
+  Mount ──► Executa Effect #1 ──► Executa Cleanup #1 ──► Remount ──► Executa Effect #2</code></pre>
+
+    <ul>
+        <li><strong>Objetivo do React:</strong> Expor imediatamente, ainda no computador do desenvolvedor, se o seu efeito <strong>esqueceu de implementar o cleanup</strong> (ex.: se abriu 2 conexões WebSocket, registrou 2 ouvintes de teclado duplicados ou deixou 2 timers rodando simultaneamente).</li>
+        <li><strong>Em produção (<code>npm run build</code>):</strong> O <code>&lt;StrictMode&gt;</code> é automaticamente removido e o efeito executa <strong>apenas 1 vez</strong>.</li>
+    </ul>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ 3 Armadilhas Fatais do <code>useEffect</code> (Stale Closures, Loops Infinitos e Dependências Faltantes):</strong></p>
+        <ul>
+            <li><strong>1. Stale Closure (Fechamento Obsoleto):</strong> Escrever <code>setInterval(() =&gt; setCount(count + 1), 1000)</code> dentro de <code>useEffect(..., [])</code> faz o contador travar eternamente em <code>1</code>, porque a função capturou <code>count = 0</code> do 1º render! <strong>Solução:</strong> use sempre <em>functional update</em> <code>setCount((prev) =&gt; prev + 1)</code>.</li>
+            <li><strong>2. Loop Infinito:</strong> Chamar <code>setState</code> incondicionalmente dentro de um <code>useEffect</code> <strong>sem array de dependências</strong>, ou colocar no array um objeto/array literal recriado a cada render (ex.: <code>const filters = { active: true }; useEffect(..., [filters])</code> &mdash; como <code>{} !== {}</code> em JS, dispara em loop infinito!).</li>
+            <li><strong>3. Mentir nas Dependências (<code>eslint-disable-next-line react-hooks/exhaustive-deps</code>):</strong> Silenciar o linter omitindo variáveis realmente lidas dentro do efeito gera bugs silenciosos de dados desatualizados. Se o efeito está disparando demais, a correção real é mover a função para dentro do efeito, usar <code>useCallback</code>/<code>useMemo</code> ou usar <em>functional update</em> &mdash; nunca esconder dependências!</li>
+        </ul>
+    </div>
+
+    <div class="callout-dica">
+        <p><strong>💡 Regra de Ouro da <code>react.dev</code> &mdash; Você Talvez Não Precise de um <code>useEffect</code>:</strong> Nunca use <code>useEffect</code> apenas para calcular um valor derivado de outro estado ou prop (ex.: <code>fullName = firstName + ' ' + lastName</code> ou filtrar uma lista). Calcule diretamente durante o corpo do render (ou com <code>useMemo</code> se o cálculo for realmente pesado). Isso elimina um ciclo inteiro de re-renderização extra e deixa o código muito mais simples!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. useContext E useRef (AULAS 176 A 178)                    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react11-usecontext-useref"></span>
+    <h2>3. <code>useContext</code> e <code>useRef</code>: Valores Mutáveis vs. Acesso ao DOM (Aulas 176 a 178)</h2>
+
+    <h3>3.1 <code>useContext</code>: Revisão de Boas Práticas (Aula 176)</h3>
+    <p>Como vimos em detalhes no Módulo 9, o <code>useContext(MeuContexto)</code> permite que qualquer componente na árvore leia dados globais (Tema, Autenticação, Idioma, Carrinho) do <code>&lt;MeuContexto.Provider&gt;</code> mais próximo acima dele, eliminando o <em>Prop Drilling</em>.</p>
+    <p>Três regras práticas de produção ao combinar <code>useContext</code> com os demais Hooks deste módulo:</p>
+    <ol>
+        <li><strong>Sempre encapsule em um Custom Hook</strong> (<code>useTheme()</code>, <code>useAuth()</code>) com validação de segurança (<code>if (!context) throw new Error('useTheme deve ser usado dentro de ThemeProvider')</code>).</li>
+        <li><strong>Memoize o objeto <code>value</code> do Provider com <code>useMemo</code></strong> (Seção 4 abaixo) para evitar que todos os consumidores re-renderizem à toa quando o componente Pai do Provider atualizar um estado não relacionado.</li>
+        <li><strong>Atenção ao re-render:</strong> Todo componente que chama <code>useContext</code> <strong>re-renderiza automaticamente</strong> sempre que a referência do <code>value</code> do Provider muda &mdash; portanto, evite colocar estados que mudam a cada tecla digitada em um contexto gigante compartilhado pela aplicação inteira.</li>
+    </ol>
+
+    <h3>3.2 <code>useRef</code>: A "Caixa Mutável" Que Não Dispara Re-render (Aulas 177 e 178)</h3>
+    <p>Ao chamar <code>const myRef = useRef(initialValue)</code>, o React cria um objeto JavaScript simples <strong><code>{ current: initialValue }</code></strong> e entrega <strong>exatamente a mesma referência de objeto</strong> em todas as renderizações seguintes do componente.</p>
+    <p>A grande diferença arquitetural em relação ao <code>useState</code>:</p>
+    <blockquote>
+        <p><strong>Alterar <code>myRef.current = novoValor</code> é síncrono e NÃO dispara re-renderização do componente!</strong></p>
+    </blockquote>
+    <p>Por isso, o <code>useRef</code> possui <strong>2 casos de uso bem definidos</strong> na prática profissional:</p>
+
+    <h4>Caso 1 &mdash; Persistir Valores Mutáveis Sem Re-render (Aula 177)</h4>
+    <p>Perfeito para dados que o componente precisa "lembrar" entre renderizações, mas que <strong>não precisam redesenhar a tela</strong> quando mudam:</p>
+    <ul>
+        <li>Contar quantas vezes um componente renderizou (para auditoria de performance &mdash; fazer isso com <code>useState</code> causaria um loop infinito!);</li>
+        <li>Armazenar o ID de um <code>setInterval</code> / <code>setTimeout</code> para cancelá-lo em um botão "Pausar";</li>
+        <li>Guardar o valor anterior de um estado (<code>usePrevious</code>, que construiremos na Seção 5);</li>
+        <li>Guardar flags de controle assíncrono (<code>isCancelledRef</code>, como fizemos no MiniBlog).</li>
+    </ul>
+
+    <h4>Caso 2 &mdash; Acesso Imperativo a Elementos Reais do DOM (Aula 178)</h4>
+    <p>Quando vinculamos a ref à prop especial <code>ref</code> de uma tag HTML nativa (<code>&lt;input ref={inputRef} /&gt;</code>), o React preenche <code>inputRef.current</code> com o <strong>nó DOM real do navegador</strong> após o <em>commit</em>, liberando APIs imperativas nativas:</p>
+    <ul>
+        <li>Dar foco em campos de formulário (<code>inputRef.current.focus()</code>);</li>
+        <li>Rolar suavemente até uma seção (<code>sectionRef.current.scrollIntoView({ behavior: 'smooth' })</code>);</li>
+        <li>Controlar mídia (<code>videoRef.current.play()</code> / <code>.pause()</code>);</li>
+        <li>Medir dimensões e coordenadas na tela (<code>boxRef.current.getBoundingClientRect()</code>).</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Aulas 177 e 178: Os 2 casos de uso do useRef no mesmo componente
+import { useEffect, useRef, useState } from 'react';
+
+export function HookUseRefDemo() {
+  // Caso 1: Contador de renderizações (mutar `.current` NÃO causa loop infinito!)
+  const renderCountRef = useRef(0);
+
+  // Caso 2: Referência direta ao elemento &lt;input&gt; real no DOM
+  const inputRef = useRef(null);
+
+  const [text, setText] = useState('');
+  const [messages, setMessages] = useState([]);
+
+  // Atualiza o contador após cada render (NÃO durante o corpo do render!)
+  useEffect(() =&gt; {
+    renderCountRef.current += 1;
+  });
+
+  const handleSubmit = (e) =&gt; {
+    e.preventDefault();
+    if (!text.trim()) {
+      // Acesso imperativo ao DOM: devolve o foco ao campo vazio
+      inputRef.current?.focus();
+      return;
+    }
+
+    setMessages((prev) =&gt; [...prev, text.trim()]);
+    setText('');
+
+    // Mantém o cursor no input para digitação contínua rápida
+    inputRef.current?.focus();
+  };
+
+  return (
+    &lt;section&gt;
+      {/* Nota: ler `renderCountRef.current` aqui exibe o valor conhecido no momento do render */}
+      &lt;p&gt;Mensagens enviadas: {messages.length}&lt;/p&gt;
+
+      &lt;form onSubmit={handleSubmit}&gt;
+        &lt;input
+          ref={inputRef}
+          type="text"
+          value={text}
+          onChange={(e) =&gt; setText(e.target.value)}
+          placeholder="Digite uma nota e aperte Enter..."
+        /&gt;
+        &lt;button type="submit"&gt;Enviar&lt;/button&gt;
+      &lt;/form&gt;
+
+      &lt;button
+        type="button"
+        onClick={() =&gt; alert(`Este componente já renderizou ${renderCountRef.current} vezes!`)}
+      &gt;
+        Inspecionar total de renders (via useRef)
+      &lt;/button&gt;
+    &lt;/section&gt;
+  );
+}</code></pre>
+
+    <h3>3.3 Tabela Comparativa: <code>useState</code> vs. <code>useRef</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Característica</th>
+                <th><code>useState</code></th>
+                <th><code>useRef</code></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Retorno</strong></td>
+                <td><code>[value, setValue]</code></td>
+                <td><code>{ current: initialValue }</code></td>
+            </tr>
+            <tr>
+                <td><strong>Alterar o valor dispara re-render?</strong></td>
+                <td><strong>Sim</strong> (agenda nova renderização na fila)</td>
+                <td><strong>Não</strong> (mutação silenciosa em memória)</td>
+            </tr>
+            <tr>
+                <td><strong>Mutabilidade</strong></td>
+                <td><strong>Imutável</strong> (sempre crie um novo valor/referência via <code>setValue</code>)</td>
+                <td><strong>Mutável</strong> (<code>ref.current = novoValor</code> direto)</td>
+            </tr>
+            <tr>
+                <td><strong>Momento da atualização</strong></td>
+                <td>Assíncrona/agendada (valor atual muda no próximo render)</td>
+                <td><strong>Imediata/Síncrona</strong> (já visível na linha seguinte)</td>
+            </tr>
+            <tr>
+                <td><strong>Pode ser lido no JSX?</strong></td>
+                <td><strong>Sim</strong> &mdash; é a fonte da verdade da interface visual</td>
+                <td><strong>Evite</strong> &mdash; use apenas em efeitos e handlers de eventos</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Regra Oficial da <code>react.dev</code> &mdash; Não Leia nem Escreva <code>ref.current</code> Durante o Render:</strong> Fazer <code>renderCountRef.current += 1</code> solto no corpo do componente (fora de <code>useEffect</code> ou de um handler <code>onClick</code>) viola a pureza da renderização &mdash; sob <code>&lt;StrictMode&gt;</code> ou recursos concorrentes do React 18/19, o valor ficará duplicado ou inconsistente. Sempre manipule <code>ref.current</code> dentro de <code>useEffect</code>, <code>useLayoutEffect</code> ou handlers de eventos!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. OTIMIZAÇÃO: useCallback, useMemo E React.memo (179-180)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react11-performance-hooks"></span>
+    <h2>4. Otimização com <code>useCallback</code>, <code>useMemo</code> e <code>React.memo</code> (Aulas 179 e 180)</h2>
+    <p>Antes de aprender a usar <code>useCallback</code> e <code>useMemo</code>, você precisa entender um conceito fundamental do JavaScript: <strong>Igualdade Referencial</strong>.</p>
+    <p>Em JavaScript, primitivos são comparados por <strong>valor</strong>, enquanto objetos, arrays e funções são comparados por <strong>endereço de memória (referência)</strong>:</p>
+
+    <pre><code class="language-javascript">// Primitivos → comparação por VALOR
+5 === 5               // true
+'react' === 'react'   // true
+
+// Objetos, Arrays e Funções → comparação por REFERÊNCIA DE MEMÓRIA
+({ a: 1 } === { a: 1 })           // false!
+(['a', 'b'] === ['a', 'b'])       // false!
+((() =&gt; {}) === (() =&gt; {}))       // false!</code></pre>
+
+    <p>Quando um componente Pai re-renderiza, <strong>todas as funções, objetos e arrays declarados dentro do corpo dele são recriados com novos endereços de memória</strong>. Na maioria das telas isso custa microssegundos e não é problema algum. Porém, torna-se gargalo em <strong>3 cenários específicos</strong>:</p>
+    <ol>
+        <li>Você passa uma função ou objeto como prop para um <strong>componente Filho pesado envolvido em <code>React.memo</code></strong> (que pula re-renders se as props forem iguais via <code>Object.is</code>);</li>
+        <li>Você passa uma função, array ou objeto no <strong>array de dependências de um <code>useEffect</code></strong> (causando disparos desnecessários ou loops infinitos);</li>
+        <li>Você executa um <strong>cálculo CPU-bound caro</strong> (ex.: filtrar e ordenar 10.000 registros) dentro do render toda vez que um estado não relacionado muda.</li>
+    </ol>
+
+    <h3>4.1 <code>useCallback</code> + <code>React.memo</code>: Estabilizando Referências de Funções (Aula 179)</h3>
+    <ul>
+        <li><strong><code>React.memo(Componente)</code>:</strong> Envolve um componente Filho para que o React <strong>pule sua re-renderização</strong> se todas as props recebidas tiverem exatamente a mesma referência (<code>Object.is</code>) do render anterior.</li>
+        <li><strong><code>useCallback(fn, [deps])</code>:</strong> Guarda a <strong>própria definição da função</strong> em cache e devolve o <strong>mesmo endereço de memória</strong> enquanto nenhuma dependência de <code>[deps]</code> mudar.</li>
+    </ul>
+    <blockquote>
+        <p>Repare que <code>useCallback</code> sozinho (sem <code>React.memo</code> no Filho ou sem <code>fn</code> como dependência de um <code>useEffect</code>) <strong>não impede</strong> o Filho de re-renderizar! Os dois trabalham em dupla.</p>
+    </blockquote>
+
+    <pre><code class="language-jsx">// Aula 179: Dupla de performance `React.memo` + `useCallback`
+import { memo, useCallback, useEffect, useState } from 'react';
+
+// React.memo: só re-renderiza &lt;List /&gt; se a referência da prop `getItems` mudar!
+const List = memo(function List({ getItems }) {
+  const [myItems, setMyItems] = useState([]);
+
+  useEffect(() =&gt; {
+    console.log('📦 [List] Buscando itens no banco de dados...');
+    setMyItems(getItems());
+  }, [getItems]);
+
+  return (
+    &lt;ul&gt;
+      {myItems.map((item) =&gt; (
+        &lt;li key={item}&gt;{item}&lt;/li&gt;
+      ))}
+    &lt;/ul&gt;
+  );
+});
+
+export function HookUseCallbackDemo() {
+  const [counter, setCounter] = useState(0);
+  const [category, setCategory] = useState('frontend');
+
+  // ✅ Sem useCallback, clicar no botão `counter + 1` recriaria `getItemsFromDatabase`
+  // e dispararia o useEffect de &lt;List /&gt; (e uma chamada de API!) sem necessidade!
+  // ✅ Com useCallback([category]), a função só muda de referência quando `category` mudar.
+  const getItemsFromDatabase = useCallback(() =&gt; {
+    if (category === 'frontend') return ['React', 'Vite', 'TypeScript'];
+    return ['Node.js', 'PostgreSQL', 'Redis'];
+  }, [category]);
+
+  return (
+    &lt;section&gt;
+      &lt;p&gt;Contador independente: &lt;strong&gt;{counter}&lt;/strong&gt;&lt;/p&gt;
+      &lt;button onClick={() =&gt; setCounter((prev) =&gt; prev + 1)}&gt;
+        Incrementar Contador (NÃO re-renderiza &amp;lt;List /&amp;gt;)
+      &lt;/button&gt;
+
+      &lt;button
+        onClick={() =&gt; setCategory((c) =&gt; (c === 'frontend' ? 'backend' : 'frontend'))}
+      &gt;
+        Trocar Categoria ({category})
+      &lt;/button&gt;
+
+      &lt;List getItems={getItemsFromDatabase} /&gt;
+    &lt;/section&gt;
+  );
+}</code></pre>
+
+    <h3>4.2 <code>useMemo</code>: Cacheando Valores Calculados e Estabilizando Arrays/Objetos (Aula 180)</h3>
+    <p>Enquanto <code>useCallback(fn, deps)</code> retorna a <strong>função em si</strong> sem executá-la, <strong><code>useMemo(() =&gt; calculo(), deps)</code> executa a função e retorna o resultado calculado em cache</strong> enquanto <code>deps</code> não mudarem.</p>
+    <p><em>(Curiosidade técnica da especificação: <code>useCallback(fn, deps)</code> é literalmente equivalente a <code>useMemo(() =&gt; fn, deps)</code>!)</em></p>
+    <p>Os dois grandes casos de uso do <code>useMemo</code>:</p>
+
+    <pre><code class="language-jsx">// Aula 180: (1) Estabilizar referência de Array para useEffect e (2) Cachear filtro pesado
+import { useEffect, useMemo, useState } from 'react';
+
+// Simula catálogo grande com 5.000 itens
+const CATALOG = Array.from({ length: 5000 }, (_, i) =&gt; ({
+  id: i + 1,
+  name: `Componente React #${i + 1}`,
+  premium: i % 100 === 0,
+}));
+
+export function HookUseMemoDemo() {
+  const [search, setSearch] = useState('');
+  const [darkMode, setDarkMode] = useState(false);
+
+  // Caso 1: Estabilizando a referência de um array literal usado em `useEffect`
+  // Sem useMemo, ['0', '100', '200'] teria nova referência a cada tecla e dispararia o efeito sempre!
+  const premiumNumbers = useMemo(() =&gt; ['0', '100', '200'], []);
+
+  useEffect(() =&gt; {
+    console.log('💎 Lista premiumNumbers inicializada/alterada:', premiumNumbers);
+  }, [premiumNumbers]);
+
+  // Caso 2: Evitando refiltrar 5.000 itens quando apenas `darkMode` alternar!
+  const filteredCatalog = useMemo(() =&gt; {
+    console.log('🔍 Recalculando filtro sobre 5.000 itens...');
+    const normalized = search.trim().toLowerCase();
+    return CATALOG.filter((item) =&gt;
+      item.name.toLowerCase().includes(normalized)
+    );
+  }, [search]); // Só recalcula quando `search` mudar!
+
+  return (
+    &lt;section
+      style={{
+        background: darkMode ? '#1e293b' : '#f8fafc',
+        color: darkMode ? '#f8fafc' : '#0f172a',
+        padding: '1rem',
+      }}
+    &gt;
+      &lt;input
+        type="text"
+        value={search}
+        onChange={(e) =&gt; setSearch(e.target.value)}
+        placeholder="Filtrar entre 5.000 itens..."
+      /&gt;
+
+      {/* Alternar o tema NÃO dispara o recálculo de `filteredCatalog`! */}
+      &lt;button onClick={() =&gt; setDarkMode((prev) =&gt; !prev)}&gt;
+        Tema: {darkMode ? 'Escuro' : 'Claro'}
+      &lt;/button&gt;
+
+      &lt;p&gt;Resultados encontrados: &lt;strong&gt;{filteredCatalog.length}&lt;/strong&gt;&lt;/p&gt;
+      &lt;p&gt;Números VIP: {premiumNumbers.join(', ')}&lt;/p&gt;
+    &lt;/section&gt;
+  );
+}</code></pre>
+
+    <h3>4.3 Tabela Comparativa: <code>useCallback</code> vs. <code>useMemo</code> vs. <code>React.memo</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Ferramenta</th>
+                <th>O Que Memoiza?</th>
+                <th>Tipo</th>
+                <th>Quando Usar?</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>useCallback(fn, deps)</code></strong></td>
+                <td>A <strong>própria função</strong> (<code>fn</code>)</td>
+                <td>Hook</td>
+                <td>Passar callbacks para filhos com <code>React.memo</code>, ou estabilizar função usada nas deps de um <code>useEffect</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>useMemo(() =&gt; val, deps)</code></strong></td>
+                <td>O <strong>valor retornado</strong> (<code>val</code>)</td>
+                <td>Hook</td>
+                <td>Cálculos CPU-bound pesados (filtros/ordenações grandes), valor de <code>&lt;Context.Provider value={...}&gt;</code> ou objetos/arrays em deps de <code>useEffect</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>React.memo(Component)</code></strong></td>
+                <td>O <strong>resultado renderizado</strong> do componente</td>
+                <td>HOC (<em>Higher-Order Component</em>)</td>
+                <td>Componentes filhos pesados que recebem frequentemente as mesmas props quando o Pai re-renderiza</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha do <em>Over-Memoization</em> (Otimização Prematura):</strong> Envolver cálculos triviais (<code>useMemo(() =&gt; price * qty, [price, qty])</code>) ou handlers simples em tags HTML nativas (<code>&lt;button onClick={useCallback(...)}&gt;</code>) <strong>NÃO deixa seu app mais rápido &mdash; deixa mais lento!</strong> Cada <code>useMemo</code>/<code>useCallback</code> consome memória extra para guardar o cache anterior, retém closures antigas na RAM e obriga o React a percorrer e comparar arrays de dependência em todo render. <strong>Regra de Ouro:</strong> só memoize quando (a) medir lentidão real no <strong>React DevTools Profiler</strong>, (b) estabilizar props de filhos com <code>React.memo</code>, (c) estabilizar <code>value</code> de um <code>Context.Provider</code> ou (d) estabilizar uma dependência de <code>useEffect</code>.</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. useLayoutEffect, useImperativeHandle, useDebugValue      -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react11-layout-imperative-debug"></span>
+    <h2>5. <code>useLayoutEffect</code>, <code>useImperativeHandle</code>, Custom Hooks e <code>useDebugValue</code> (Aulas 181 a 186)</h2>
+    <p>Chegamos aos Hooks mais avançados da biblioteca &mdash; usados em <strong>Design Systems</strong>, bibliotecas de componentes reutilizáveis, tooltips precisos e ferramentas de depuração profissional.</p>
+
+    <h3>5.1 <code>useLayoutEffect</code>: Antes do Browser Paint vs. <code>useEffect</code> (Aula 181)</h3>
+    <p>A assinatura de <code>useLayoutEffect(setup, deps)</code> é <strong>idêntica</strong> à do <code>useEffect</code>. A única &mdash; e crucial &mdash; diferença é o <strong>instante exato</strong> em que o navegador executa o callback no pipeline de renderização:</p>
+
+    <pre><code class="language-text">Pipeline de Renderização do React + Navegador:
+
+  1. Render (JSX → Virtual DOM)
+        │
+        ▼
+  2. Commit (React aplica alterações no DOM real)
+        │
+        ▼
+  3. [ useLayoutEffect ]  ◄── SÍNCRONO! Bloqueia o navegador ANTES de pintar pixels
+        │
+        ▼
+  4. Browser Paint (Pixels aparecem na tela para o usuário)
+        │
+        ▼
+  5. [ useEffect ]        ◄── ASSÍNCRONO! Roda DEPOIS da tela já pintada (99% dos casos)</code></pre>
+
+    <ul>
+        <li><strong>Quando usar <code>useEffect</code> (99% das vezes):</strong> Chamadas HTTP, logs, timers, <code>localStorage</code>, sincronização externa. Como roda depois do <em>paint</em>, a interface responde instantaneamente.</li>
+        <li><strong>Quando usar <code>useLayoutEffect</code> (1% &mdash; medição visual de layout):</strong> Quando você precisa renderizar um elemento (ex.: um <strong>Tooltip</strong> ou <strong>Popover</strong>), medir imediatamente suas dimensões reais no DOM via <code>getBoundingClientRect()</code> e reposicioná-lo <strong>antes que o usuário enxergue o primeiro frame</strong> &mdash; evitando o famoso "pulo visual" (<em>layout flicker</em>).</li>
+    </ul>
+
+    <pre><code class="language-jsx">// Aula 181: Medindo largura real no DOM com useLayoutEffect antes da pintura na tela
+import { useLayoutEffect, useRef, useState } from 'react';
+
+export function MeasuredBanner({ text }) {
+  const boxRef = useRef(null);
+  const [dimensions, setDimensions] = useState({ width: 0, height: 0 });
+
+  // Roda sincronamente ANTES do browser pintar: zero "piscada" de 0px → 420px!
+  useLayoutEffect(() =&gt; {
+    if (!boxRef.current) return;
+    const { width, height } = boxRef.current.getBoundingClientRect();
+    setDimensions({
+      width: Math.round(width),
+      height: Math.round(height),
+    });
+  }, [text]);
+
+  return (
+    &lt;div&gt;
+      &lt;div
+        ref={boxRef}
+        style={{ display: 'inline-block', padding: '12px 20px', border: '1px solid #38bdf8' }}
+      &gt;
+        {text}
+      &lt;/div&gt;
+      &lt;p&gt;
+        Dimensão medida antes do paint: &lt;strong&gt;{dimensions.width}px × {dimensions.height}px&lt;/strong&gt;
+      &lt;/p&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Cuidado com Performance e SSR no <code>useLayoutEffect</code>:</strong> Porque o <code>useLayoutEffect</code> roda de forma <strong>síncrona bloqueando a pintura do navegador</strong>, qualquer código lento dentro dele congela a tela e prejudica diretamente Core Web Vitals como <strong>INP</strong> e <strong>LCP</strong>. Além disso, em aplicações com <strong>Server-Side Rendering (Next.js / Remix)</strong>, não existe DOM no servidor e o React emite um aviso se <code>useLayoutEffect</code> rodar no server. Prefira <code>useEffect</code> sempre que não houver medição geométrica real de layout!</p>
+    </div>
+
+    <h3>5.2 <code>useImperativeHandle</code> + <code>forwardRef</code> (e Evolução no React 19 &mdash; Aula 182)</h3>
+    <p>Em React, o fluxo de dados padrão é <strong>declarativo</strong> (de cima para baixo via <code>props</code>). Mas às vezes um componente Pai precisa acionar um comando imperativo em um componente Filho encapsulado &mdash; por exemplo, chamar <code>validate()</code> ou <code>focusAndClear()</code> em um <code>&lt;FancyInput /&gt;</code> customizado &mdash; <strong>sem entregar ao Pai acesso irrestrito ao nó <code>&lt;input&gt;</code> interno</strong> (evitando que o Pai quebre estilos ou manipule o DOM indevidamente).</p>
+    <p>O <strong><code>useImperativeHandle(ref, createHandle, [deps])</code></strong> permite escolher exatamente <strong>qual API controlada</strong> será exposta na <code>ref</code> do Pai:</p>
+
+    <pre><code class="language-jsx">// Aula 182: Padrão React 18 — forwardRef + useImperativeHandle
+// src/components/ValidatedInput.jsx
+import { forwardRef, useImperativeHandle, useRef } from 'react';
+
+export const ValidatedInput = forwardRef(function ValidatedInput({ maxChars = 3 }, ref) {
+  // Ref interna privada: o Pai NÃO tem acesso direto a este nó DOM!
+  const localInputRef = useRef(null);
+
+  // Define a interface pública imperativa que o Pai enxergará em `componentRef.current`
+  useImperativeHandle(
+    ref,
+    () =&gt; ({
+      validate() {
+        if (!localInputRef.current) return false;
+        if (localInputRef.current.value.length &gt; maxChars) {
+          localInputRef.current.value = '';
+          localInputRef.current.focus();
+          return false; // Inválido: limpou e devolveu o foco
+        }
+        return true;
+      },
+      focusAndClear() {
+        if (!localInputRef.current) return;
+        localInputRef.current.value = '';
+        localInputRef.current.focus();
+      },
+    }),
+    [maxChars]
+  );
+
+  return (
+    &lt;div&gt;
+      &lt;label&gt;Insira no máximo {maxChars} caracteres: &lt;/label&gt;
+      &lt;input type="text" ref={localInputRef} /&gt;
+    &lt;/div&gt;
+  );
+});</code></pre>
+
+    <pre><code class="language-jsx">// Consumindo o componente no Pai:
+import { useRef } from 'react';
+import { ValidatedInput } from './ValidatedInput';
+
+export function HookUseImperativeHandleDemo() {
+  const inputHandleRef = useRef(null);
+
+  return (
+    &lt;section&gt;
+      &lt;ValidatedInput ref={inputHandleRef} maxChars={3} /&gt;
+      &lt;button onClick={() =&gt; inputHandleRef.current?.validate()}&gt;
+        Validar (máx. 3 chars)
+      &lt;/button&gt;
+      &lt;button onClick={() =&gt; inputHandleRef.current?.focusAndClear()}&gt;
+        Limpar e Focar
+      &lt;/button&gt;
+    &lt;/section&gt;
+  );
+}</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>💡 Novidade Oficial do React 19 &mdash; <code>ref</code> Como Prop Comum (Sem <code>forwardRef</code>):</strong> No <strong>React 18</strong>, componentes funcionais precisavam ser envolvidos em <code>forwardRef((props, ref) =&gt; ...)</code> para receber uma <code>ref</code>. A partir do <strong>React 19</strong>, <code>ref</code> passou a ser uma <strong>prop comum</strong> aceita diretamente na assinatura da função: <code>export function ValidatedInput({ maxChars = 3, ref }) { useImperativeHandle(ref, ...); }</code>. Conhecer as duas formas é essencial, pois a maioria dos projetos corporativos ainda migra entre React 18 e 19!</p>
+    </div>
+
+    <h3>5.3 Custom Hooks (<code>usePrevious</code>) e Depuração com <code>useDebugValue</code> no React DevTools (Aulas 183 a 185)</h3>
+    <p><strong>Custom Hooks</strong> são funções JavaScript que começam obrigatoriamente com o prefixo <strong><code>use</code></strong> e compõem Hooks nativos do React para <strong>reaproveitar lógica com estado</strong> (lembrando que cada componente que invoca o Custom Hook ganha sua própria instância isolada de estado!).</p>
+    <p>Um clássico absoluto da documentação do React e da Seção 11 é o <strong><code>usePrevious(value)</code></strong>, que lembra qual era o valor de uma variável na <strong>renderização anterior</strong>, combinado com <strong><code>useDebugValue</code></strong> para exibir informações amigáveis na aba <em>Components</em> da extensão <strong>React Developer Tools</strong>:</p>
+
+    <pre><code class="language-javascript">// src/hooks/usePrevious.js (Aulas 183–185 — Custom Hook + useDebugValue com formatador lazy)
+import { useDebugValue, useEffect, useRef } from 'react';
+
+export function usePrevious(value) {
+  const ref = useRef(undefined);
+
+  // useDebugValue aparece EXCLUSIVAMENTE na aba Components do React DevTools.
+  // ✅ Boa prática: passe a função formatadora como 2º argumento!
+  // Assim o React só executa a formatação quando o DevTools estiver aberto inspecionando este hook.
+  useDebugValue(value, (current) =&gt; `Anterior: ${ref.current ?? '—'} | Atual: ${current}`);
+
+  useEffect(() =&gt; {
+    // Como useEffect roda DEPOIS do return abaixo, o componente recebe primeiro
+    // o valor antigo de `ref.current`, e só após o paint atualizamos `ref.current`
+    // para ficar pronto na PRÓXIMA renderização!
+    ref.current = value;
+  }, [value]);
+
+  return ref.current;
+}</code></pre>
+
+    <pre><code class="language-jsx">// Usando o Custom Hook usePrevious no componente:
+import { useState } from 'react';
+import { usePrevious } from '../hooks/usePrevious';
+
+export function CustomHookDemo() {
+  const [number, setNumber] = useState(0);
+  const previousNumber = usePrevious(number);
+
+  return (
+    &lt;section&gt;
+      &lt;p&gt;Valor Atual: &lt;strong&gt;{number}&lt;/strong&gt;&lt;/p&gt;
+      &lt;p&gt;Valor Anterior (via usePrevious): &lt;strong&gt;{previousNumber ?? 'Nenhum ainda'}&lt;/strong&gt;&lt;/p&gt;
+      &lt;button onClick={() =&gt; setNumber(Math.floor(Math.random() * 100))}&gt;
+        Sortear Novo Número
+      &lt;/button&gt;
+    &lt;/section&gt;
+  );
+}</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>💡 Quando Usar <code>useDebugValue</code>?</strong> A própria documentação oficial da <code>react.dev</code> recomenda <strong>não</strong> sair colocando <code>useDebugValue</code> em todo Custom Hook trivial. Ele brilha em <strong>Custom Hooks compartilhados ou bibliotecas internas</strong> com estado complexo (ex.: <code>useOnlineStatus</code>, <code>usePrevious</code>, <code>useMediaQuery</code>, <code>useFetch</code>) &mdash; e sempre usando o <strong>2º argumento formatador lazy</strong> para ter custo zero de CPU quando o React DevTools estiver fechado.</p>
+    </div>
+
+    <h3>5.4 Matriz Comparativa Completa dos 10 Hooks da Seção 11</h3>
+    <p>Guarde esta tabela como <strong>mapa mental de consulta rápida</strong> para entrevistas técnicas e arquitetura no dia a dia:</p>
+    <table>
+        <thead>
+            <tr>
+                <th>Hook</th>
+                <th>Categoria</th>
+                <th>Dispara Re-render?</th>
+                <th>Retorno / Momento de Execução</th>
+                <th>Caso de Uso Principal</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>useState</code></strong></td>
+                <td>Estado</td>
+                <td><strong>Sim</strong> (ao chamar <code>setState</code>)</td>
+                <td><code>[value, setValue]</code></td>
+                <td>Estado local simples e independente; suporta <em>functional update</em> e <em>lazy initializer</em></td>
+            </tr>
+            <tr>
+                <td><strong><code>useReducer</code></strong></td>
+                <td>Estado</td>
+                <td><strong>Sim</strong> (ao chamar <code>dispatch</code>)</td>
+                <td><code>[state, dispatch]</code></td>
+                <td>Estado complexo com múltiplas transições (<code>switch/case</code>), regras puras e testáveis</td>
+            </tr>
+            <tr>
+                <td><strong><code>useEffect</code></strong></td>
+                <td>Efeito Colateral</td>
+                <td>Não <em>(exceto se chamar setter dentro)</em></td>
+                <td><strong>Após</strong> o Browser Paint <em>(assíncrono)</em></td>
+                <td>Fetch de API, timers, listeners, WebSockets, Firestore, <code>localStorage</code> (sempre com cleanup!)</td>
+            </tr>
+            <tr>
+                <td><strong><code>useLayoutEffect</code></strong></td>
+                <td>Efeito Colateral</td>
+                <td>Não <em>(bloqueia o paint se chamar setter)</em></td>
+                <td><strong>Antes</strong> do Browser Paint <em>(síncrono)</em></td>
+                <td>Medir DOM (<code>getBoundingClientRect</code>) e reposicionar tooltips/popovers sem <em>flicker</em></td>
+            </tr>
+            <tr>
+                <td><strong><code>useContext</code></strong></td>
+                <td>Contexto</td>
+                <td><strong>Sim</strong> <em>(quando <code>value</code> do Provider muda)</em></td>
+                <td>Valor atual do <code>Context</code></td>
+                <td>Consumir estado global (Auth, Tema, Idioma) sem <em>Prop Drilling</em></td>
+            </tr>
+            <tr>
+                <td><strong><code>useRef</code></strong></td>
+                <td>Referência</td>
+                <td><strong>Não</strong></td>
+                <td><code>{ current: initialValue }</code></td>
+                <td>Acesso imperativo ao DOM (<code>focus()</code>, <code>scrollIntoView()</code>) ou guardar valores mutáveis sem re-render</td>
+            </tr>
+            <tr>
+                <td><strong><code>useCallback</code></strong></td>
+                <td>Performance</td>
+                <td>Não</td>
+                <td>Mesma <strong>referência de função</strong> em cache</td>
+                <td>Estabilizar callbacks passados para filhos com <code>React.memo</code> ou deps de <code>useEffect</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>useMemo</code></strong></td>
+                <td>Performance</td>
+                <td>Não</td>
+                <td>Mesmo <strong>resultado calculado</strong> em cache</td>
+                <td>Evitar cálculos pesados ou estabilizar objetos/arrays (ex.: <code>value</code> de Context Provider)</td>
+            </tr>
+            <tr>
+                <td><strong><code>useImperativeHandle</code></strong></td>
+                <td>Referência Avançada</td>
+                <td>Não</td>
+                <td>Personaliza o objeto exposto na <code>ref</code></td>
+                <td>Expor API imperativa mínima e controlada (<code>validate()</code>, <code>focusAndClear()</code>) de um filho</td>
+            </tr>
+            <tr>
+                <td><strong><code>useDebugValue</code></strong></td>
+                <td>Depuração</td>
+                <td>Não</td>
+                <td><code>void</code> <em>(visível só no React DevTools)</em></td>
+                <td>Exibir rótulo legível do estado interno de Custom Hooks complexos no React DevTools</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 6. LABORATÓRIO PRÁTICO: HOOKS DIAGNOSTIC LAB (AULA 186)     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react11-lab"></span>
+    <div class="lab-section">
+        <h2>6. Laboratório Prático Guiado: Painel de Diagnóstico e Otimização com Hooks (Aula 186)</h2>
+        <p>Para consolidar todos os <strong>10 Hooks</strong> da Seção 11 em um único laboratório vivo &mdash; onde você consegue <strong>enxergar na prática</strong> o efeito do cleanup sob <code>&lt;StrictMode&gt;</code>, a economia real de re-renders com <code>React.memo + useCallback + useMemo</code> e a depuração com <code>useDebugValue</code> &mdash; vamos construir o <strong>Hooks Diagnostic Lab</strong>.</p>
+
+        <h3>6.1 Arquitetura do Laboratório (4 Painéis Interativos)</h3>
+        <p>Crie um projeto Vite (<code>npm create vite@latest hooks-lab -- --template react</code>) e estruture os 4 painéis na página principal:</p>
+        <ol>
+            <li><strong>Painel 1 (<code>useReducer</code> + <code>usePrevious</code> + <code>useDebugValue</code>):</strong> Lista de tarefas com ações <code>ADD</code>, <code>TOGGLE</code>, <code>DELETE</code> e <code>CLEAR_ALL</code>, exibindo o total anterior de tarefas via <code>usePrevious</code> e inspecionável na aba <em>Components</em> do React DevTools.</li>
+            <li><strong>Painel 2 (<code>useEffect</code> + Cleanup + <code>&lt;StrictMode&gt;</code>):</strong> Cronômetro montável/desmontável (<code>&lt;LiveStopwatch /&gt;</code>) que registra logs no console no <em>mount</em> e no <em>cleanup</em>, provando <strong>zero vazamento de memória</strong> quando você desmonta o componente.</li>
+            <li><strong>Painel 3 (<code>useMemo</code> + <code>useCallback</code> + <code>React.memo</code> + <code>useRef</code>):</strong> Busca em uma lista de 3.000 itens com um componente filho <code>&lt;OptimizedList /&gt;</code> que exibe um contador de renderizações (<code>useRef</code>) &mdash; comprovando que incrementar um contador externo <strong>não re-renderiza</strong> a lista filtrada nem refaz o filtro!</li>
+            <li><strong>Painel 4 (<code>useImperativeHandle</code> + <code>useLayoutEffect</code>):</strong> Campo de código curto (<code>&lt;CodeInput /&gt;</code>) que expõe apenas <code>focusAndClear()</code> ao Pai + caixa dinâmica cuja largura real em pixels é medida antes do paint com <code>useLayoutEffect</code>.</li>
+        </ol>
+
+        <h3>6.2 Código Completo do Laboratório (<code>src/App.jsx</code>)</h3>
+        <pre><code class="language-jsx">// src/App.jsx — Laboratório Integrado dos 10 Hooks da Seção 11
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useDebugValue,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
+
+// ============================================================================
+// CUSTOM HOOK: usePrevious + useDebugValue (inspecione no React DevTools!)
+// ============================================================================
+function usePrevious(value) {
+  const ref = useRef(undefined);
+  useDebugValue(value, (curr) =&gt; `anterior=${ref.current ?? '∅'} → atual=${curr}`);
+
+  useEffect(() =&gt; {
+    ref.current = value;
+  }, [value]);
+
+  return ref.current;
+}
+
+// ============================================================================
+// PAINEL 1: useReducer (Reducer 100% puro)
+// ============================================================================
+function tasksReducer(state, action) {
+  switch (action.type) {
+    case 'ADD':
+      return [...state, { id: action.payload.id, title: action.payload.title, done: false }];
+    case 'TOGGLE':
+      return state.map((t) =&gt; (t.id === action.payload ? { ...t, done: !t.done } : t));
+    case 'DELETE':
+      return state.filter((t) =&gt; t.id !== action.payload);
+    default:
+      return state;
+  }
+}
+
+// ============================================================================
+// PAINEL 2: useEffect com Cleanup rigoroso (testado sob React.StrictMode)
+// ============================================================================
+function LiveStopwatch() {
+  const [seconds, setSeconds] = useState(0);
+
+  useEffect(() =&gt; {
+    console.log('▶️ [Stopwatch] Timer INICIADO');
+    const id = setInterval(() =&gt; {
+      // ✅ Functional update: imune a Stale Closure!
+      setSeconds((prev) =&gt; prev + 1);
+    }, 1000);
+
+    // ✅ Cleanup: garante que nenhum timer fantasma sobreviva ao desmontar!
+    return () =&gt; {
+      console.log('⏹️ [Stopwatch] Cleanup executado — clearInterval concluído!');
+      clearInterval(id);
+    };
+  }, []);
+
+  return &lt;p&gt;⏱️ Cronômetro ativo: &lt;strong&gt;{seconds}s&lt;/strong&gt; (abra o Console!)&lt;/p&gt;;
+}
+
+// ============================================================================
+// PAINEL 3: Filho Memoizado (React.memo) + Contador de Renders com useRef
+// ============================================================================
+const OptimizedList = memo(function OptimizedList({ items, onSelectItem }) {
+  const renderCountRef = useRef(0);
+
+  useEffect(() =&gt; {
+    renderCountRef.current += 1;
+    console.log(`⚡ [OptimizedList] Renderização #${renderCountRef.current}`);
+  });
+
+  return (
+    &lt;div&gt;
+      &lt;p&gt;Exibindo os primeiros 5 de &lt;strong&gt;{items.length}&lt;/strong&gt; itens filtrados:&lt;/p&gt;
+      &lt;ul&gt;
+        {items.slice(0, 5).map((item) =&gt; (
+          &lt;li key={item.id}&gt;
+            {item.label}{' '}
+            &lt;button type="button" onClick={() =&gt; onSelectItem(item.label)}&gt;
+              Selecionar
+            &lt;/button&gt;
+          &lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+    &lt;/div&gt;
+  );
+});
+
+// ============================================================================
+// PAINEL 4: useImperativeHandle + forwardRef (compatível React 18 e 19)
+// ============================================================================
+const ControlledCodeInput = forwardRef(function ControlledCodeInput(_, ref) {
+  const inputRef = useRef(null);
+
+  useImperativeHandle(ref, () =&gt; ({
+    focusAndClear() {
+      if (!inputRef.current) return;
+      inputRef.current.value = '';
+      inputRef.current.focus();
+    },
+    readValue() {
+      return inputRef.current?.value ?? '';
+    },
+  }));
+
+  return &lt;input ref={inputRef} type="text" placeholder="Digite um código rápido..." /&gt;;
+});
+
+// Base estática fora do componente para não recriar 3.000 itens a cada render
+const DATASET = Array.from({ length: 3000 }, (_, i) =&gt; ({
+  id: i + 1,
+  label: `Hook Lab Item #${i + 1}`,
+}));
+
+// ============================================================================
+// APLICAÇÃO PRINCIPAL DO LABORATÓRIO
+// ============================================================================
+export default function App() {
+  // Painel 1 — useReducer + usePrevious
+  const [taskInput, setTaskInput] = useState('');
+  const [tasks, dispatch] = useReducer(tasksReducer, [
+    { id: 1, title: 'Verificar cleanup no Console', done: false },
+  ]);
+  const prevTaskCount = usePrevious(tasks.length);
+
+  // Painel 2 — Montar/Desmontar Cronômetro
+  const [showStopwatch, setShowStopwatch] = useState(true);
+
+  // Painel 3 — useMemo + useCallback + Estado não relacionado
+  const [filter, setFilter] = useState('');
+  const [unrelatedCounter, setUnrelatedCounter] = useState(0);
+  const [selectedLabel, setSelectedLabel] = useState('Nenhum');
+
+  const filteredItems = useMemo(() =&gt; {
+    console.log('🧮 [useMemo] Recalculando filtro sobre 3.000 itens...');
+    const q = filter.trim().toLowerCase();
+    return DATASET.filter((item) =&gt; item.label.toLowerCase().includes(q));
+  }, [filter]);
+
+  const handleSelectItem = useCallback((label) =&gt; {
+    setSelectedLabel(label);
+  }, []);
+
+  // Painel 4 — useImperativeHandle + useLayoutEffect
+  const codeInputRef = useRef(null);
+  const bannerRef = useRef(null);
+  const [bannerText, setBannerText] = useState('Hooks Lab');
+  const [bannerWidth, setBannerWidth] = useState(0);
+
+  useLayoutEffect(() =&gt; {
+    if (!bannerRef.current) return;
+    setBannerWidth(Math.round(bannerRef.current.getBoundingClientRect().width));
+  }, [bannerText]);
+
+  const handleAddTask = (e) =&gt; {
+    e.preventDefault();
+    if (!taskInput.trim()) return;
+    dispatch({ type: 'ADD', payload: { id: Date.now(), title: taskInput.trim() } });
+    setTaskInput('');
+  };
+
+  return (
+    &lt;main style={{ maxWidth: 820, margin: '2rem auto', fontFamily: 'sans-serif', lineHeight: 1.6 }}&gt;
+      &lt;h1&gt;🔬 Painel de Diagnóstico e Otimização — Hooks do React&lt;/h1&gt;
+
+      {/* PAINEL 1 */}
+      &lt;section style={{ border: '1px solid #cbd5e1', padding: '1rem', marginBottom: '1rem' }}&gt;
+        &lt;h2&gt;1. useReducer + usePrevious + useDebugValue&lt;/h2&gt;
+        &lt;p&gt;
+          Total atual: &lt;strong&gt;{tasks.length}&lt;/strong&gt; | Total anterior:{' '}
+          &lt;strong&gt;{prevTaskCount ?? '—'}&lt;/strong&gt;
+        &lt;/p&gt;
+        &lt;form onSubmit={handleAddTask}&gt;
+          &lt;input
+            value={taskInput}
+            onChange={(e) =&gt; setTaskInput(e.target.value)}
+            placeholder="Nova tarefa..."
+          /&gt;
+          &lt;button type="submit"&gt;Adicionar&lt;/button&gt;
+        &lt;/form&gt;
+        &lt;ul&gt;
+          {tasks.map((t) =&gt; (
+            &lt;li key={t.id}&gt;
+              &lt;span
+                onClick={() =&gt; dispatch({ type: 'TOGGLE', payload: t.id })}
+                style={{ cursor: 'pointer', textDecoration: t.done ? 'line-through' : 'none' }}
+              &gt;
+                {t.title}
+              &lt;/span&gt;{' '}
+              &lt;button onClick={() =&gt; dispatch({ type: 'DELETE', payload: t.id })}&gt;Excluir&lt;/button&gt;
+            &lt;/li&gt;
+          ))}
+        &lt;/ul&gt;
+      &lt;/section&gt;
+
+      {/* PAINEL 2 */}
+      &lt;section style={{ border: '1px solid #cbd5e1', padding: '1rem', marginBottom: '1rem' }}&gt;
+        &lt;h2&gt;2. useEffect + Cleanup + StrictMode&lt;/h2&gt;
+        &lt;button onClick={() =&gt; setShowStopwatch((prev) =&gt; !prev)}&gt;
+          {showStopwatch ? 'Desmontar Cronômetro (Testar Cleanup)' : 'Montar Cronômetro'}
+        &lt;/button&gt;
+        {showStopwatch &amp;&amp; &lt;LiveStopwatch /&gt;}
+      &lt;/section&gt;
+
+      {/* PAINEL 3 */}
+      &lt;section style={{ border: '1px solid #cbd5e1', padding: '1rem', marginBottom: '1rem' }}&gt;
+        &lt;h2&gt;3. useMemo + useCallback + React.memo + useRef&lt;/h2&gt;
+        &lt;p&gt;
+          Contador externo: &lt;strong&gt;{unrelatedCounter}&lt;/strong&gt;{' '}
+          &lt;button onClick={() =&gt; setUnrelatedCounter((c) =&gt; c + 1)}&gt;
+            Incrementar +1 (Veja o Console: &amp;lt;OptimizedList /&amp;gt; NÃO re-renderiza!)
+          &lt;/button&gt;
+        &lt;/p&gt;
+        &lt;input
+          value={filter}
+          onChange={(e) =&gt; setFilter(e.target.value)}
+          placeholder="Filtrar entre 3.000 itens..."
+        /&gt;
+        &lt;p&gt;Item selecionado: &lt;strong&gt;{selectedLabel}&lt;/strong&gt;&lt;/p&gt;
+        &lt;OptimizedList items={filteredItems} onSelectItem={handleSelectItem} /&gt;
+      &lt;/section&gt;
+
+      {/* PAINEL 4 */}
+      &lt;section style={{ border: '1px solid #cbd5e1', padding: '1rem' }}&gt;
+        &lt;h2&gt;4. useImperativeHandle + useLayoutEffect&lt;/h2&gt;
+        &lt;div style={{ marginBottom: '0.75rem' }}&gt;
+          &lt;ControlledCodeInput ref={codeInputRef} /&gt;{' '}
+          &lt;button onClick={() =&gt; alert(`Valor lido via handle: "${codeInputRef.current?.readValue()}"`)}&gt;
+            Ler Valor
+          &lt;/button&gt;{' '}
+          &lt;button onClick={() =&gt; codeInputRef.current?.focusAndClear()}&gt;
+            Limpar e Focar (Imperativo)
+          &lt;/button&gt;
+        &lt;/div&gt;
+
+        &lt;div&gt;
+          &lt;input
+            value={bannerText}
+            onChange={(e) =&gt; setBannerText(e.target.value)}
+            placeholder="Altere o texto para medir a largura..."
+          /&gt;
+          &lt;div style={{ marginTop: '0.5rem' }}&gt;
+            &lt;span
+              ref={bannerRef}
+              style={{ display: 'inline-block', padding: '6px 14px', background: '#e0f2fe', color: '#0c4a6e' }}
+            &gt;
+              {bannerText || '(vazio)'}
+            &lt;/span&gt;
+            &lt;p&gt;Largura medida sincronamente antes do paint: &lt;strong&gt;{bannerWidth}px&lt;/strong&gt;&lt;/p&gt;
+          &lt;/div&gt;
+        &lt;/div&gt;
+      &lt;/section&gt;
+    &lt;/main&gt;
+  );
+}</code></pre>
+
+        <h3>6.3 Roteiro de Experimentos Práticos (Comprove no DevTools!)</h3>
+        <ol>
+            <li><strong>Experimento do <code>&lt;StrictMode&gt;</code> (Painel 2):</strong> Com o Console aberto, recarregue a página e observe <code>▶️ INICIADO</code> &rarr; <code>⏹️ Cleanup</code> &rarr; <code>▶️ INICIADO</code>. Em seguida clique em <strong>"Desmontar Cronômetro"</strong> e confirme que o timer para imediatamente (<code>⏹️ Cleanup</code>) sem nenhum erro ou contagem fantasma.</li>
+            <li><strong>Experimento de Performance (Painel 3):</strong> Clique 5 vezes no botão <strong>"Incrementar +1"</strong> e observe o Console: nem <code>🧮 [useMemo]</code> nem <code>⚡ [OptimizedList]</code> disparam! Agora <strong>remova temporariamente o <code>useCallback</code></strong> de <code>handleSelectItem</code> e clique novamente em "+1" &mdash; veja <code>&lt;OptimizedList /&gt;</code> quebrar a memoização e re-renderizar a cada clique!</li>
+            <li><strong>Experimento do <code>useDebugValue</code> (Painel 1):</strong> Instale a extensão <strong>React Developer Tools</strong>, abra a aba <strong>Components</strong>, selecione <code>&lt;App /&gt;</code> e expanda o item <code>Previous</code> na seção <em>Hooks</em> &mdash; observe a etiqueta formatada <code>anterior=... → atual=...</code> exibida ao vivo!</li>
+        </ol>
+
+        <div class="callout-dica">
+            <p><strong>✅ Checklist de Autoavaliação &mdash; Módulo 11 (Hooks do React):</strong></p>
+            <ul>
+                <li>Consigo explicar por que os Hooks dependem da <strong>ordem fixa de chamadas</strong> (lista ligada no React Fiber) e nunca coloco Hooks após um <code>return</code> condicional ou dentro de <code>if/for</code>?</li>
+                <li>Sei usar <em>functional updates</em> (<code>prev =&gt; ...</code>) e <em>lazy initializers</em> (<code>useState(() =&gt; ...)</code>), além de saber quando migrar de <code>useState</code> para um <code>useReducer</code> puro?</li>
+                <li>Escrevo funções de <strong>cleanup</strong> obrigatórias (<code>clearInterval</code>, <code>AbortController</code>, <code>unsubscribe</code>) no <code>useEffect</code> e entendo por que o <code>&lt;StrictMode&gt;</code> executa efeitos duas vezes em desenvolvimento?</li>
+                <li>Sei distinguir claramente quando usar <code>useRef</code> (sem re-render ou DOM) versus <code>useState</code> (com re-render) e nunca muto <code>ref.current</code> solto durante o corpo do render?</li>
+                <li>Sei combinar <code>React.memo</code> + <code>useCallback</code> + <code>useMemo</code> nos gargalos reais sem cair na armadilha do <em>over-memoization</em>?</li>
+                <li>Entendo a diferença de timing entre <code>useLayoutEffect</code> (antes do paint) e <code>useEffect</code> (depois do paint), sei expor APIs controladas com <code>useImperativeHandle</code> e criar Custom Hooks depuráveis com <code>useDebugValue</code>?</li>
+            </ul>
+        </div>
+    </div>
+</section>

@@ -1,0 +1,825 @@
+<span class="anchor" id="react-modulo-13"></span>
+<section data-module-id="react-modulo-13">
+    <h1>13. React com TypeScript, ES6+, APIs REST &amp; Projeto TMDB (Módulo Final)</h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. APÊNDICE A — JAVASCRIPT MODERNO ES6+ (SEÇÃO 15)          -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react13-es6-moderno"></span>
+    <h2>1. Apêndice A &mdash; JavaScript Moderno ES6+ Essencial para React (Seção 15)</h2>
+    <p>Todo código React idiomático &mdash; de <em>props destructuring</em> a atualizações imutáveis de estado e renderização de listas &mdash; apoia-se diretamente nos recursos introduzidos a partir do <strong>ECMAScript 2015 (ES6+)</strong>. Este apêndice consolida a base linguística para consulta rápida sempre que você revisar ou refatorar código React.</p>
+
+    <h3>1.1 <code>var</code> vs. <code>let</code> vs. <code>const</code>, Escopo de Bloco e <em>Temporal Dead Zone (TDZ)</em></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Característica</th>
+                <th><code>var</code> (Legado &mdash; Evitar)</th>
+                <th><code>let</code> (ES6+)</th>
+                <th><code>const</code> (ES6+ &mdash; Padrão)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Escopo</strong></td>
+                <td>Função (<em>function-scoped</em> &mdash; vaza de <code>if</code>/<code>for</code>!)</td>
+                <td><strong>Bloco</strong> (<code>{ ... }</code>)</td>
+                <td><strong>Bloco</strong> (<code>{ ... }</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Hoisting / TDZ</strong></td>
+                <td>Içada e inicializada como <code>undefined</code></td>
+                <td>Içada na <strong>Temporal Dead Zone (TDZ)</strong> (<code>ReferenceError</code> se lida antes)</td>
+                <td>Içada na <strong>Temporal Dead Zone (TDZ)</strong> (<code>ReferenceError</code> se lida antes)</td>
+            </tr>
+            <tr>
+                <td><strong>Reatribuição</strong></td>
+                <td>Permitida</td>
+                <td>Permitida</td>
+                <td><strong>Proibida</strong> (<code>TypeError</code> ao reatribuir a referência)</td>
+            </tr>
+            <tr>
+                <td><strong>Uso no React</strong></td>
+                <td>Nunca</td>
+                <td>Contadores de loop, variáveis temporárias reatribuídas</td>
+                <td><strong>95% das declarações</strong> (estados <code>[val, setVal]</code>, componentes, funções, props)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>1.2 Arrow Functions (<code>=&gt;</code>), <code>this</code> Léxico, Métodos Funcionais Imutáveis e Classes</h3>
+    <p>Diferente das funções tradicionais (<code>function () {}</code>), cujo valor de <code>this</code> varia dinamicamente conforme <em>quem chamou</em> a função, uma <strong>Arrow Function herda o <code>this</code> léxico do escopo pai onde foi declarada</strong> &mdash; eliminando bugs clássicos de callbacks e a necessidade do antigo <code>.bind(this)</code>.</p>
+    <p>Além disso, no React evitamos métodos que <strong>mutam</strong> arrays originais (<code>push</code>, <code>pop</code>, <code>splice</code>, <code>sort</code> in-place) e construímos toda a lógica sobre os métodos funcionais <strong>imutáveis</strong> (<code>filter</code>, <code>map</code>, <code>reduce</code>), combinados com <strong>Destructuring</strong>, <strong>Template Literals</strong> e <strong>Spread/Rest (<code>...</code>)</strong>:</p>
+
+    <pre><code class="language-javascript">// Apêndice A: Kit de sobrevivência ES6+ usado em 100% dos projetos React
+const products = [
+  { id: 1, name: 'Teclado Mecânico', price: 250, available: true },
+  { id: 2, name: 'Mouse Gamer', price: 120, available: false },
+  { id: 3, name: 'Monitor 4K', price: 1200, available: true },
+];
+
+// 1. Encadeamento imutável: filter → map + Destructuring + Template Literal
+const availableLabels = products
+  .filter((product) =&gt; product.available)
+  .map(({ name, price }) =&gt; `${name} — R$ ${price.toFixed(2)}`);
+
+// 2. reduce: agrega um array inteiro em um único valor (ex.: total do carrinho)
+const totalAvailable = products
+  .filter((p) =&gt; p.available)
+  .reduce((acc, item) =&gt; acc + item.price, 0); // 1450
+
+// 3. Rest (...) coleta o restante; Spread (...) cria cópia rasa imutável
+const [firstProduct, ...otherProducts] = products;
+const discountedFirst = { ...firstProduct, price: 229.9 }; // NÃO altera `firstProduct`!
+
+// 4. Retorno implícito de objeto literal em Arrow Function exige parênteses ({ ... })!
+const createBadge = (label, active = true) =&gt; ({ label, active });
+
+// 5. Classes ES6 e Herança com extends / super
+class Product {
+  constructor(name, price) {
+    this.name = name;
+    this.price = price;
+  }
+
+  priceWithDiscount(percent) {
+    return this.price * ((100 - percent) / 100);
+  }
+}
+
+class PhysicalProduct extends Product {
+  constructor(name, price, colors) {
+    super(name, price); // Obrigatório chamar super() antes de acessar `this`
+    this.colors = colors;
+  }
+}</code></pre>
+
+    <h3>1.3 Tabela Resumo: Onde Cada Recurso ES6+ Aparece no React</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Recurso ES6+</th>
+                <th>Sintaxe</th>
+                <th>Uso Direto no Dia a Dia com React</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Destructuring</strong></td>
+                <td><code>function Card({ title, price })</code></td>
+                <td>Desestruturar <code>props</code>, retorno de <code>useState</code>/<code>useParams</code> e respostas JSON</td>
+            </tr>
+            <tr>
+                <td><strong>Spread (<code>...</code>)</strong></td>
+                <td><code>setTasks((prev) =&gt; [...prev, newTask])</code></td>
+                <td>Adicionar/atualizar itens em estados de array e objeto sem mutar o estado anterior</td>
+            </tr>
+            <tr>
+                <td><strong>Rest (<code>...</code>)</strong></td>
+                <td><code>function Button({ variant, ...rest })</code></td>
+                <td>Repassar atributos HTML nativos (<code>disabled</code>, <code>type</code>, <code>onClick</code>) em componentes de UI</td>
+            </tr>
+            <tr>
+                <td><strong>Template Literals</strong></td>
+                <td><code>`${apiUrl}/movie/${id}?${apiKey}`</code></td>
+                <td>Montar URLs dinâmicas de APIs REST e classes condicionais no <code>className</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>map</code> / <code>filter</code> / <code>reduce</code></strong></td>
+                <td><code>items.filter(...).map((item) =&gt; &lt;Li /&gt;)</code></td>
+                <td>Renderizar listas com <code>key</code>, remover itens e somar totais derivados</td>
+            </tr>
+            <tr>
+                <td><strong>Optional Chaining &amp; Nullish</strong></td>
+                <td><code>movie?.genres?.[0]?.name ?? 'N/A'</code></td>
+                <td>Ler propriedades aninhadas de APIs sem disparar <code>Cannot read properties of undefined</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ 2 Pegadinhas Clássicas do ES6+ no React:</strong></p>
+        <ol>
+            <li><strong><code>const</code> NÃO congela objetos/arrays:</strong> <code>const</code> impede reatribuir a variável (<code>user = {}</code>), mas não impede mutar propriedades internas (<code>user.name = 'Ana'</code>). No React, mutar um objeto dentro de <code>const</code> quebra a detecção de mudanças do <code>useState</code> &mdash; sempre crie nova referência via spread <code>{ ...user, name: 'Ana' }</code>!</li>
+            <li><strong>Objeto literal em Arrow Function sem parênteses:</strong> Escrever <code>const fn = (x) =&gt; { id: x }</code> faz o JavaScript interpretar <code>{ ... }</code> como corpo de função e retornar <code>undefined</code>. Para retorno implícito de objeto, envolva em parênteses: <code>const fn = (x) =&gt; ({ id: x })</code>.</li>
+        </ol>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. APÊNDICE B — APIs REST, VERBOS E STATUS HTTP (SEÇÃO 16)  -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react13-apis-rest"></span>
+    <h2>2. Apêndice B &mdash; APIs REST/RESTful, Verbos e Status HTTP (Seção 16)</h2>
+    <p>Em arquiteturas web modernas, o Front-end React (SPA) é completamente desacoplado do Back-end: eles conversam pela rede trocando representações <strong>JSON</strong> através do protocolo <strong>HTTP</strong>, seguindo o estilo arquitetural <strong>REST</strong> (<em>Representational State Transfer</em>).</p>
+
+    <h3>2.1 Verbos (Métodos) HTTP e Semântica CRUD</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Verbo HTTP</th>
+                <th>Operação CRUD</th>
+                <th>Envia Body?</th>
+                <th>Seguro (<em>Safe</em>)?</th>
+                <th>Idempotente?</th>
+                <th>Exemplo Real de Endpoint</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>GET</code></strong></td>
+                <td>Leitura (<em>Read</em>)</td>
+                <td>Não</td>
+                <td>Sim</td>
+                <td>Sim</td>
+                <td><code>GET /3/movie/top_rated</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>POST</code></strong></td>
+                <td>Criação (<em>Create</em>)</td>
+                <td>Sim</td>
+                <td>Não</td>
+                <td><strong>Não</strong> <em>(chamar 2x cria 2 registros)</em></td>
+                <td><code>POST /api/users/register</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>PUT</code></strong></td>
+                <td>Substituição Completa (<em>Replace</em>)</td>
+                <td>Sim</td>
+                <td>Não</td>
+                <td>Sim</td>
+                <td><code>PUT /api/tasks/42</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>PATCH</code></strong></td>
+                <td>Atualização Parcial (<em>Update</em>)</td>
+                <td>Sim</td>
+                <td>Não</td>
+                <td>Condicional</td>
+                <td><code>PATCH /api/tasks/42</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>DELETE</code></strong></td>
+                <td>Remoção (<em>Delete</em>)</td>
+                <td>Opcional</td>
+                <td>Não</td>
+                <td>Sim</td>
+                <td><code>DELETE /api/tasks/42</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>2.2 Tabela de Referência de HTTP Status Codes (<code>2xx</code> a <code>5xx</code>)</h3>
+    <p>Saber ler rapidamente o código de status retornado na aba <strong>Network</strong> do DevTools ou no Postman/Insomnia economiza horas de depuração:</p>
+    <table>
+        <thead>
+            <tr>
+                <th>Faixa</th>
+                <th>Categoria</th>
+                <th>Códigos Essenciais e Como o Front-end React Deve Reagir</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>2xx</code></strong></td>
+                <td><strong>Sucesso</strong></td>
+                <td><strong><code>200 OK</code></strong> (leitura/atualização concluída), <strong><code>201 Created</code></strong> (recurso criado via <code>POST</code>), <strong><code>204 No Content</code></strong> (<code>DELETE</code> sem corpo JSON &mdash; atenção: <strong>não</strong> chame <code>res.json()</code> em um <code>204</code>!)</td>
+            </tr>
+            <tr>
+                <td><strong><code>3xx</code></strong></td>
+                <td><strong>Redirecionamento</strong></td>
+                <td><strong><code>301 Moved Permanently</code></strong>, <strong><code>302 Found</code></strong>, <strong><code>304 Not Modified</code></strong> (navegador reaproveita resposta em cache)</td>
+            </tr>
+            <tr>
+                <td><strong><code>4xx</code></strong></td>
+                <td><strong>Erro do Cliente</strong></td>
+                <td><strong><code>400 Bad Request</code></strong> (JSON malformado), <strong><code>401 Unauthorized</code></strong> (token JWT/API key ausente ou expirado &rarr; redirecionar para <code>/login</code>), <strong><code>403 Forbidden</code></strong> (autenticado, mas sem permissão), <strong><code>404 Not Found</code></strong> (recurso/URL inexistente), <strong><code>422 Unprocessable Entity</code></strong> (erros de validação de formulário), <strong><code>429 Too Many Requests</code></strong> (<em>rate limit</em> atingido)</td>
+            </tr>
+            <tr>
+                <td><strong><code>5xx</code></strong></td>
+                <td><strong>Erro do Servidor</strong></td>
+                <td><strong><code>500 Internal Server Error</code></strong>, <strong><code>502 Bad Gateway</code></strong>, <strong><code>503 Service Unavailable</code></strong>, <strong><code>504 Gateway Timeout</code></strong> &rarr; exibir mensagem amigável com botão <em>"Tentar novamente"</em></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Universal do <code>fetch()</code> &mdash; Status <code>401</code>/<code>404</code>/<code>500</code> NÃO Caem no <code>catch</code>!</strong><br>
+        A API nativa <code>fetch()</code> só rejeita a Promise quando há falha de rede (offline, DNS inválido, bloqueio de CORS ou <code>AbortController</code>). Se o servidor responder <code>401 Unauthorized</code> ou <code>404 Not Found</code>, a Promise resolve normalmente! Por isso, <strong>SEMPRE valide <code>if (!res.ok) throw new Error(...)</code></strong> antes de ler <code>await res.json()</code>!</p>
+    </div>
+
+    <div class="callout-dica">
+        <p><strong>💡 Fluxo Profissional com Postman / Insomnia Antes de Codar no React:</strong> Nunca escreva um <code>useEffect</code> de integração "às cegas". Primeiro crie uma <em>Collection</em> no Postman ou Insomnia com variáveis de ambiente (<code>{{baseUrl}}</code>, <code>{{token}}</code>), valide os cabeçalhos (<code>Content-Type</code>, <code>Authorization: Bearer</code>), teste Query Strings (<code>?query=matrix</code>) e copie o <strong>contrato exato do JSON de sucesso e de erro</strong> &mdash; esse contrato virará diretamente suas <code>interfaces</code> no TypeScript!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. REACT COM TYPESCRIPT (SEÇÕES 17 E 18)                    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react13-react-typescript"></span>
+    <h2>3. React com TypeScript: Props, Eventos, Hooks e Context Tipados (Seções 17 e 18)</h2>
+    <p>O <strong>TypeScript</strong> adiciona <strong>tipagem estática em tempo de compilação</strong> ao JavaScript. Em projetos React reais, isso elimina uma categoria inteira de bugs silenciosos em produção (passar prop com nome errado, esquecer que um estado pode ser <code>null</code>, ler uma propriedade que não existe no retorno da API) e transforma o <strong>autocomplete do VS Code</strong> em documentação viva!</p>
+
+    <pre><code class="language-bash"># Setup oficial Vite + React + TypeScript (gera tsconfig.json, vite-env.d.ts e .tsx)
+npm create vite@latest react-ts-app -- --template react-ts</code></pre>
+
+    <h3>3.1 <code>interface</code> vs. <code>type</code> e <code>enum</code> vs. <em>Union Types</em> Literais</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério</th>
+                <th><code>interface</code></th>
+                <th><code>type</code> (Type Alias)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Melhor uso no React</strong></td>
+                <td>Contratos de objetos, modelos de API (<code>IMovie</code>, <code>ITask</code>) e <strong>Props de componentes</strong> (<code>interface Props { ... }</code>)</td>
+                <td><strong>Union Types</strong> (<code>type Status = 'idle' | 'loading' | 'error'</code>), interseções (<code>&amp;</code>), tuplas e assinaturas de funções</td>
+            </tr>
+            <tr>
+                <td><strong>Extensibilidade</strong></td>
+                <td>Herança limpa via <code>interface AdminProps extends UserProps</code> + <em>declaration merging</em></td>
+                <td>Composição via interseção <code>type AdminProps = UserProps &amp; { role: string }</code></td>
+            </tr>
+            <tr>
+                <td><strong>Primitivos / Uniões</strong></td>
+                <td>Não suporta primitivos nem uniões diretas</td>
+                <td>Suporta qualquer tipo TypeScript</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-dica">
+        <p><strong>💡 Prefira <em>Union Types Literais</em> em Vez de <code>enum</code> no TypeScript Moderno:</strong> Um <code>enum Category { JS = 'JavaScript', TS = 'TypeScript' }</code> gera código JavaScript extra em tempo de execução e não é compatível com modos modernos como <code>erasableSyntaxOnly</code> (TS 5.8+). Já <code>type Category = 'JavaScript' | 'TypeScript' | 'Python';</code> tem <strong>zero custo no bundle final</strong>, oferece autocomplete idêntico e é o padrão recomendado nos projetos React atuais!</p>
+    </div>
+
+    <h3>3.2 Tabela de Referência: Tipando Hooks, Props e Eventos no React + TypeScript</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Recurso React</th>
+                <th>Sintaxe Tipada no TypeScript (<code>.tsx</code>)</th>
+                <th>Observação Importante</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Props + <code>children</code></strong></td>
+                <td><code>interface CardProps { title: string; children: React.ReactNode; }</code></td>
+                <td><code>React.ReactNode</code> aceita JSX, strings, números, fragmentos e <code>null</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>useState</code> com primitivo</strong></td>
+                <td><code>const [count, setCount] = useState(0);</code></td>
+                <td>Inferência automática (<code>number</code>) &mdash; não precisa redundância</td>
+            </tr>
+            <tr>
+                <td><strong><code>useState</code> com array ou <code>null</code></strong></td>
+                <td><code>const [tasks, setTasks] = useState&lt;ITask[]&gt;([]);</code><br><code>const [user, setUser] = useState&lt;IUser | null&gt;(null);</code></td>
+                <td><strong>Obrigatório passar o generic <code>&lt;T&gt;</code>!</strong> Sem ele, <code>[]</code> é inferido como <code>never[]</code>!</td>
+            </tr>
+            <tr>
+                <td><strong>Setter passado via Prop</strong></td>
+                <td><code>setTasks: React.Dispatch&lt;React.SetStateAction&lt;ITask[]&gt;&gt;</code></td>
+                <td>Mantém suporte a valor direto <strong>e</strong> <em>functional update</em> (<code>prev =&gt; ...</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>useRef</code> para elemento DOM</strong></td>
+                <td><code>const inputRef = useRef&lt;HTMLInputElement&gt;(null);</code></td>
+                <td>Inicialize com <code>null</code> e acesse com <code>inputRef.current?.focus()</code></td>
+            </tr>
+            <tr>
+                <td><strong>Evento de <code>&lt;input&gt;</code></strong></td>
+                <td><code>(e: React.ChangeEvent&lt;HTMLInputElement&gt;) =&gt; ...</code></td>
+                <td>Dá autocomplete exato em <code>e.target.value</code> e <code>e.target.files</code></td>
+            </tr>
+            <tr>
+                <td><strong>Evento de <code>&lt;form&gt;</code></strong></td>
+                <td><code>(e: React.FormEvent&lt;HTMLFormElement&gt;) =&gt; ...</code></td>
+                <td>Dá autocomplete em <code>e.preventDefault()</code></td>
+            </tr>
+            <tr>
+                <td><strong>Evento de <code>&lt;button&gt;</code></strong></td>
+                <td><code>(e: React.MouseEvent&lt;HTMLButtonElement&gt;) =&gt; ...</code></td>
+                <td>Útil para <code>e.stopPropagation()</code> e coordenadas de clique</td>
+            </tr>
+            <tr>
+                <td><strong>Context API Tipada</strong></td>
+                <td><code>createContext&lt;IAppContext | null&gt;(null)</code></td>
+                <td>Sempre encapsular em um Custom Hook com <em>type guard</em> eliminando <code>null</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>3.3 Context API 100% Tipada com Custom Hook (<em>Type Guard</em>)</h3>
+    <pre><code class="language-tsx">// src/context/AppContext.tsx — Padrão oficial React + TypeScript (sem `any` e sem `!` perigoso)
+import { createContext, useContext, ReactNode } from 'react';
+
+export interface IAppContext {
+  language: 'JavaScript' | 'TypeScript';
+  framework: string;
+  projectsCount: number;
+}
+
+// Valor padrão `null` obriga o consumidor a passar pelo Custom Hook seguro abaixo
+export const AppContext = createContext&lt;IAppContext | null&gt;(null);
+
+interface AppProviderProps {
+  children: ReactNode;
+}
+
+export function AppProvider({ children }: AppProviderProps) {
+  const contextValue: IAppContext = {
+    language: 'TypeScript',
+    framework: 'React 18+',
+    projectsCount: 13,
+  };
+
+  return &lt;AppContext.Provider value={contextValue}&gt;{children}&lt;/AppContext.Provider&gt;;
+}
+
+// Custom Hook com Type Narrowing: garante retorno `IAppContext` (nunca `null`!)
+export function useAppContext(): IAppContext {
+  const ctx = useContext(AppContext);
+  if (!ctx) {
+    throw new Error('useAppContext deve ser utilizado dentro de &lt;AppProvider&gt;');
+  }
+  return ctx;
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha do <code>useState([])</code> Sem Generic no TypeScript Strict:</strong> Se você escrever <code>const [tasks, setTasks] = useState([]);</code> com <code>"strict": true</code> no <code>tsconfig.json</code>, o TypeScript infere o tipo <strong><code>never[]</code></strong> e bloqueará qualquer tentativa futura de chamar <code>setTasks([...tasks, novaTarefa])</code>! Sempre declare explicitamente o generic para arrays vazios e estados anuláveis: <code>useState&lt;ITask[]&gt;([])</code> e <code>useState&lt;ITask | null&gt;(null)</code>. E fuja de <code>any</code> em eventos &mdash; use <code>ChangeEvent</code> e <code>FormEvent</code>!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. PROJETO TO-DO LIST EM REACT + TS COM MODAL (SEÇÃO 19)    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react13-todo-ts-modal"></span>
+    <h2>4. Projeto To-Do List em React + TypeScript com Modal (Seção 19)</h2>
+    <p>O projeto <strong>To-Do List React+TS</strong> coloca a tipagem estrita à prova com um padrão muito comum em aplicações corporativas: <strong>reaproveitar o mesmo componente <code>&lt;TaskForm /&gt;</code></strong> tanto para <strong>Criar</strong> uma nova tarefa na página principal quanto para <strong>Editar</strong> uma tarefa existente dentro de um <strong><code>&lt;Modal /&gt;</code></strong> reutilizável!</p>
+
+    <h3>4.1 Contrato de Domínio (<code>src/interfaces/Task.ts</code>)</h3>
+    <pre><code class="language-typescript">// src/interfaces/Task.ts
+export interface ITask {
+  id: number;
+  title: string;
+  difficulty: number;
+}</code></pre>
+
+    <h3>4.2 Componente <code>&lt;TaskForm /&gt;</code> Reutilizável (Criação + Edição Tipadas)</h3>
+    <p>Observe como as props opcionais (<code>?</code>) permitem que o mesmo formulário funcione nos dois modos com validação total do compilador TypeScript:</p>
+
+    <pre><code class="language-tsx">// src/components/TaskForm.tsx — Formulário dual (Criar/Editar) com eventos 100% tipados
+import React, { useState, useEffect, ChangeEvent, FormEvent } from 'react';
+import { ITask } from '../interfaces/Task';
+
+interface TaskFormProps {
+  btnText: string;
+  taskList: ITask[];
+  setTaskList?: React.Dispatch&lt;React.SetStateAction&lt;ITask[]&gt;&gt;;
+  task?: ITask | null; // Presente apenas no modo Edição (dentro do Modal)
+  handleUpdate?: (id: number, title: string, difficulty: number) =&gt; void;
+}
+
+export function TaskForm({
+  btnText,
+  taskList,
+  setTaskList,
+  task,
+  handleUpdate,
+}: TaskFormProps) {
+  const [id, setId] = useState&lt;number&gt;(0);
+  const [title, setTitle] = useState&lt;string&gt;('');
+  const [difficulty, setDifficulty] = useState&lt;number&gt;(0);
+
+  // Sincroniza os campos do formulário sempre que uma tarefa for selecionada para edição
+  useEffect(() =&gt; {
+    if (task) {
+      setId(task.id);
+      setTitle(task.title);
+      setDifficulty(task.difficulty);
+    }
+  }, [task]);
+
+  const handleSubmit = (e: FormEvent&lt;HTMLFormElement&gt;) =&gt; {
+    e.preventDefault();
+    const cleanedTitle = title.trim();
+    if (!cleanedTitle) return;
+
+    if (handleUpdate) {
+      // Modo Edição (Modal)
+      handleUpdate(id, cleanedTitle, difficulty);
+    } else if (setTaskList) {
+      // Modo Criação (Página Principal)
+      const newTask: ITask = {
+        id: Date.now(),
+        title: cleanedTitle,
+        difficulty,
+      };
+      setTaskList((prev) =&gt; [...prev, newTask]);
+      setTitle('');
+      setDifficulty(0);
+    }
+  };
+
+  const handleChange = (e: ChangeEvent&lt;HTMLInputElement&gt;) =&gt; {
+    if (e.target.name === 'title') {
+      setTitle(e.target.value);
+    } else {
+      setDifficulty(Number(e.target.value) || 0);
+    }
+  };
+
+  return (
+    &lt;form onSubmit={handleSubmit}&gt;
+      &lt;div&gt;
+        &lt;label htmlFor="title"&gt;Título:&lt;/label&gt;
+        &lt;input
+          id="title"
+          type="text"
+          name="title"
+          placeholder="Título da tarefa"
+          value={title}
+          onChange={handleChange}
+          required
+        /&gt;
+      &lt;/div&gt;
+
+      &lt;div&gt;
+        &lt;label htmlFor="difficulty"&gt;Dificuldade (0 a 10):&lt;/label&gt;
+        &lt;input
+          id="difficulty"
+          type="number"
+          name="difficulty"
+          min={0}
+          max={10}
+          value={difficulty}
+          onChange={handleChange}
+        /&gt;
+      &lt;/div&gt;
+
+      &lt;button type="submit"&gt;{btnText}&lt;/button&gt;
+    &lt;/form&gt;
+  );
+}</code></pre>
+
+    <h3>4.3 Componente <code>&lt;Modal /&gt;</code> Declarativo e Acessível (<code>src/components/Modal.tsx</code>)</h3>
+    <p>Em vez de manipular classes CSS diretamente no DOM via <code>document.querySelector('#modal').classList.add('hide')</code> (abordagem imperativa), em React moderno controlamos o Modal <strong>declarativamente</strong> via prop booleana <code>isOpen</code> + <code>children: React.ReactNode</code>:</p>
+
+    <pre><code class="language-tsx">// src/components/Modal.tsx — Modal declarativo, tipado e com proteção de Event Bubbling
+import React from 'react';
+
+interface ModalProps {
+  isOpen: boolean;
+  onClose: () =&gt; void;
+  title?: string;
+  children: React.ReactNode;
+}
+
+export function Modal({ isOpen, onClose, title = 'Editar Tarefa', children }: ModalProps) {
+  // Se fechado, não monta o conteúdo no DOM (evita custos e mantém acessibilidade limpa)
+  if (!isOpen) return null;
+
+  return (
+    &lt;div
+      className="modal-overlay"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    &gt;
+      {/* ⚠️ CRÍTICO: e.stopPropagation() impede que cliques dentro do formulário fechem o Modal! */}
+      &lt;div className="modal-content" onClick={(e: React.MouseEvent&lt;HTMLDivElement&gt;) =&gt; e.stopPropagation()}&gt;
+        &lt;header&gt;
+          &lt;h2&gt;{title}&lt;/h2&gt;
+          &lt;button type="button" onClick={onClose} aria-label="Fechar modal"&gt;
+            ✕
+          &lt;/button&gt;
+        &lt;/header&gt;
+        {children}
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha do <em>Event Bubbling</em> em Modais:</strong> Como o <code>onClick={onClose}</code> está no fundo escuro externo (<code>.modal-overlay</code>) para fechar o modal ao clicar fora, qualquer clique dentro de um <code>&lt;input&gt;</code> ou botão interno sobe (<em>bubbles</em>) pela árvore do DOM até o overlay e <strong>fecha o modal no meio da digitação</strong> se você esquecer <code>onClick={(e) =&gt; e.stopPropagation()}</code> no container interno <code>.modal-content</code>!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. PROJETO MOVIESLIB: CONSUMO DA API DO TMDB (SEÇÃO 20)     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react13-api-tmdb"></span>
+    <h2>5. Projeto MoviesLib: Consumo da API do TMDB com React (Seção 20)</h2>
+    <p>O <strong>MoviesLib</strong> é um catálogo interativo de filmes alimentado em tempo real pela API pública profissional do <strong>The Movie Database (TMDB v3)</strong> &mdash; integrando <strong>React Router v6+</strong> (<code>Home</code>, <code>/movie/:id</code> e <code>/search?q=...</code>), variáveis de ambiente no <strong>Vite</strong>, tratamento de imagens remotas com fallback e formatação internacional de moedas via <code>Intl.NumberFormat</code>.</p>
+
+    <h3>5.1 Configuração Segura das Variáveis de Ambiente (<code>.env.local</code>)</h3>
+    <p>Crie uma conta gratuita em <code>themoviedb.org</code>, gere sua chave de API v3 nas configurações de desenvolvedor e configure <code>.env.local</code> (fora do Git!):</p>
+
+    <pre><code class="language-bash"># .env.local (Na raiz do projeto Vite — prefixo VITE_ obrigatório!)
+VITE_API_KEY=api_key=SUA_CHAVE_TMDB_AQUI
+VITE_API=https://api.themoviedb.org/3/movie/
+VITE_SEARCH=https://api.themoviedb.org/3/search/movie
+VITE_IMG=https://image.tmdb.org/t/p/w500/</code></pre>
+
+    <div class="callout-dica">
+        <p><strong>💡 Dica de Autenticação Moderna TMDB v3:</strong> Além do parâmetro <code>?api_key=...</code> usado nas aulas, a documentação atual do TMDB também suporta &mdash; e recomenda &mdash; enviar o <strong>API Read Access Token</strong> no cabeçalho HTTP: <code>headers: { Authorization: `Bearer ${import.meta.env.VITE_TMDB_TOKEN}`, accept: 'application/json' }</code>, evitando expor a credencial na query string da URL!</p>
+    </div>
+
+    <h3>5.2 Tabela de Endpoints e Imagens Oficiais do TMDB v3</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Tela / Rota SPA</th>
+                <th>Endpoint TMDB v3</th>
+                <th>Campos Principais Retornados</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Home (<code>/</code>) &mdash; Top Rated</strong></td>
+                <td><code>GET https://api.themoviedb.org/3/movie/top_rated?api_key=...&amp;language=pt-BR</code></td>
+                <td><code>{ page, results: Movie[], total_pages }</code></td>
+            </tr>
+            <tr>
+                <td><strong>Detalhes (<code>/movie/:id</code>)</strong></td>
+                <td><code>GET https://api.themoviedb.org/3/movie/{id}?api_key=...&amp;language=pt-BR</code></td>
+                <td><code>title</code>, <code>tagline</code>, <code>budget</code>, <code>revenue</code>, <code>runtime</code>, <code>overview</code>, <code>vote_average</code>, <code>poster_path</code></td>
+            </tr>
+            <tr>
+                <td><strong>Busca (<code>/search?q=...</code>)</strong></td>
+                <td><code>GET https://api.themoviedb.org/3/search/movie?api_key=...&amp;query={termo}&amp;language=pt-BR</code></td>
+                <td>Mesma estrutura paginada de <code>top_rated</code> (use sempre <code>encodeURIComponent(query)</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Pôster do Filme</strong></td>
+                <td><code>https://image.tmdb.org/t/p/w500/{movie.poster_path}</code></td>
+                <td>Se <code>poster_path === null</code>, renderize um placeholder local para evitar erro 404</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <h3>5.3 Página de Detalhes do Filme (<code>/movie/:id</code>) com <code>AbortController</code> e <code>Intl.NumberFormat</code></h3>
+    <pre><code class="language-jsx">// src/pages/Movie.jsx — Consumo robusto do endpoint /movie/{id} do TMDB
+import { useEffect, useState } from 'react';
+import { useParams } from 'react-router-dom';
+
+const moviesURL = import.meta.env.VITE_API;
+const apiKey = import.meta.env.VITE_API_KEY;
+const imageUrl = import.meta.env.VITE_IMG;
+
+// Formatação monetária nativa do JS (evita bibliotecas pesadas só para formatar dólares!)
+const formatCurrency = (value) =&gt;
+  new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency: 'USD',
+  }).format(value || 0);
+
+export function Movie() {
+  const { id } = useParams();
+  const [movie, setMovie] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+
+  useEffect(() =&gt; {
+    const controller = new AbortController();
+
+    async function fetchMovieDetails() {
+      setLoading(true);
+      setError(null);
+
+      try {
+        const res = await fetch(`${moviesURL}${id}?${apiKey}&amp;language=pt-BR`, {
+          signal: controller.signal,
+        });
+
+        // ✅ Valida HTTP status (ex.: 401 chave inválida ou 404 filme inexistente)
+        if (!res.ok) {
+          throw new Error(`Falha ao carregar filme (HTTP ${res.status})`);
+        }
+
+        const data = await res.json();
+        setMovie(data);
+      } catch (err) {
+        if (err.name !== 'AbortError') {
+          setError(err.message);
+        }
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    fetchMovieDetails();
+    return () =&gt; controller.abort(); // Cleanup evita Race Condition ao trocar rapidamente de filme!
+  }, [id]);
+
+  if (loading) return &lt;p&gt;Carregando detalhes do filme...&lt;/p&gt;;
+  if (error) return &lt;p role="alert"&gt;Erro: {error}&lt;/p&gt;;
+  if (!movie) return &lt;p&gt;Filme não encontrado.&lt;/p&gt;;
+
+  return (
+    &lt;article className="movie-page"&gt;
+      &lt;img
+        src={movie.poster_path ? `${imageUrl}${movie.poster_path}` : '/placeholder-poster.png'}
+        alt={movie.title}
+      /&gt;
+      &lt;h1&gt;{movie.title}&lt;/h1&gt;
+      {movie.tagline &amp;&amp; &lt;p className="tagline"&gt;"{movie.tagline}"&lt;/p&gt;}
+
+      &lt;div className="movie-metrics"&gt;
+        &lt;p&gt;&lt;strong&gt;Nota média:&lt;/strong&gt; ⭐ {movie.vote_average.toFixed(1)}&lt;/p&gt;
+        &lt;p&gt;&lt;strong&gt;Orçamento:&lt;/strong&gt; {formatCurrency(movie.budget)}&lt;/p&gt;
+        &lt;p&gt;&lt;strong&gt;Receita:&lt;/strong&gt; {formatCurrency(movie.revenue)}&lt;/p&gt;
+        &lt;p&gt;&lt;strong&gt;Duração:&lt;/strong&gt; {movie.runtime} minutos&lt;/p&gt;
+      &lt;/div&gt;
+
+      &lt;section&gt;
+        &lt;h2&gt;Sinopse&lt;/h2&gt;
+        &lt;p&gt;{movie.overview || 'Sinopse indisponível em português.'}&lt;/p&gt;
+      &lt;/section&gt;
+    &lt;/article&gt;
+  );
+}</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ 2 Armadilhas Clássicas ao Consumir a API do TMDB com Vite:</strong></p>
+        <ol>
+            <li><strong>Esquecer o prefixo <code>VITE_</code> ou não reiniciar o servidor:</strong> <code>import.meta.env.API_KEY</code> sempre retorna <code>undefined</code> no Vite! Toda variável pública precisa começar com <code>VITE_</code>, e após editar <code>.env.local</code> você deve reiniciar o <code>npm run dev</code>.</li>
+            <li><strong>URL quebrada <code>.../w500null</code>:</strong> Filmes antigos ou independentes frequentemente retornam <code>poster_path: null</code>. Concatenar direto <code>`${imageUrl}${movie.poster_path}`</code> dispara dezenas de erros 404 na aba Network &mdash; use sempre a guarda <code>movie.poster_path ? ... : '/placeholder-poster.png'</code>!</li>
+        </ol>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 6. LABORATÓRIO FINAL INTEGRADO: MOVIESLIB EM TYPESCRIPT     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react13-lab"></span>
+    <div class="lab-section">
+        <h2>6. Laboratório Final Integrado: MoviesLib em TypeScript e Encerramento da Trilha</h2>
+        <p>Para coroar todos os <strong>13 módulos da trilha React Frontend</strong>, o projeto final integrador une as <strong>Seções 17&ndash;19 (React + TypeScript)</strong> com a <strong>Seção 20 (MoviesLib + API TMDB)</strong>, <strong>Context API + <code>useReducer</code></strong> e <strong>Deploy SPA na Vercel</strong>!</p>
+
+        <h3>6.1 Desafio Prático Integrador &mdash; <em>MoviesLib Pro em React + TypeScript</em></h3>
+        <ol>
+            <li>
+                <p><strong>Inicialize o projeto em TypeScript estrito:</strong></p>
+                <pre><code class="language-bash">npm create vite@latest movieslib-ts -- --template react-ts
+cd movieslib-ts
+npm install react-router-dom react-icons</code></pre>
+            </li>
+            <li>
+                <p><strong>Crie os contratos tipados da API do TMDB (<code>src/types/tmdb.ts</code>):</strong></p>
+                <pre><code class="language-typescript">// src/types/tmdb.ts — Contratos de resposta da API TMDB v3
+export interface IMovieSummary {
+  id: number;
+  title: string;
+  poster_path: string | null;
+  vote_average: number;
+  release_date: string;
+}
+
+export interface IMovieDetails extends IMovieSummary {
+  tagline: string;
+  overview: string;
+  budget: number;
+  revenue: number;
+  runtime: number;
+}
+
+// Interface genérica reutilizável para qualquer endpoint paginado do TMDB (top_rated, search, etc.)
+export interface ITmdbPagedResponse&lt;T&gt; {
+  page: number;
+  results: T[];
+  total_pages: number;
+  total_results: number;
+}</code></pre>
+            </li>
+            <li>
+                <p><strong>Implemente a página de Busca Tipada (<code>/search?q=...</code>) (<code>src/pages/Search.tsx</code>):</strong></p>
+                <pre><code class="language-tsx">// src/pages/Search.tsx — Busca tipada com useSearchParams + encodeURIComponent + AbortController
+import { useEffect, useState } from 'react';
+import { useSearchParams, Link } from 'react-router-dom';
+import { IMovieSummary, ITmdbPagedResponse } from '../types/tmdb';
+
+const searchURL = import.meta.env.VITE_SEARCH as string;
+const apiKey = import.meta.env.VITE_API_KEY as string;
+const imageUrl = import.meta.env.VITE_IMG as string;
+
+export function Search() {
+  const [searchParams] = useSearchParams();
+  const query = searchParams.get('q') ?? '';
+
+  const [movies, setMovies] = useState&lt;IMovieSummary[]&gt;([]);
+  const [loading, setLoading] = useState&lt;boolean&gt;(false);
+
+  useEffect(() =&gt; {
+    if (!query.trim()) {
+      setMovies([]);
+      return;
+    }
+
+    const controller = new AbortController();
+
+    async function searchMovies() {
+      setLoading(true);
+      try {
+        const url = `${searchURL}?${apiKey}&amp;query=${encodeURIComponent(query)}&amp;language=pt-BR`;
+        const res = await fetch(url, { signal: controller.signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const data: ITmdbPagedResponse&lt;IMovieSummary&gt; = await res.json();
+        setMovies(data.results);
+      } catch (err) {
+        if (err instanceof Error &amp;&amp; err.name !== 'AbortError') {
+          console.error('Erro na busca TMDB:', err.message);
+        }
+      } finally {
+        setLoading(false);
+      }
+    }
+
+    searchMovies();
+    return () =&gt; controller.abort();
+  }, [query]);
+
+  return (
+    &lt;section&gt;
+      &lt;h2&gt;Resultados para: &lt;em&gt;{query}&lt;/em&gt;&lt;/h2&gt;
+      {loading &amp;&amp; &lt;p&gt;Buscando filmes...&lt;/p&gt;}
+      {!loading &amp;&amp; movies.length === 0 &amp;&amp; &lt;p&gt;Nenhum filme encontrado.&lt;/p&gt;}
+
+      &lt;div className="movies-grid"&gt;
+        {movies.map((movie) =&gt; (
+          &lt;article key={movie.id}&gt;
+            &lt;img
+              src={movie.poster_path ? `${imageUrl}${movie.poster_path}` : '/placeholder-poster.png'}
+              alt={movie.title}
+            /&gt;
+            &lt;h3&gt;{movie.title}&lt;/h3&gt;
+            &lt;p&gt;⭐ {movie.vote_average.toFixed(1)}&lt;/p&gt;
+            &lt;Link to={`/movie/${movie.id}`}&gt;Ver detalhes&lt;/Link&gt;
+          &lt;/article&gt;
+        ))}
+      &lt;/div&gt;
+    &lt;/section&gt;
+  );
+}</code></pre>
+            </li>
+            <li>
+                <p><strong>Expansão de Portfólio (Favoritos + Deploy Real):</strong></p>
+                <ul>
+                    <li>Adicione um <strong><code>FavoritesContext.tsx</code></strong> tipado (<code>createContext&lt;IFavoritesContext | null&gt;(null)</code> + <code>useReducer</code> + sincronização com <code>localStorage</code>) para favoritar e desfavoritar filmes direto nos cards e na página <code>/movie/:id</code>.</li>
+                    <li>Adicione <code>vercel.json</code> com <code>rewrites</code> para <code>/index.html</code>, configure as variáveis <code>VITE_*</code> na <strong>Vercel</strong>, publique seu projeto e teste recarregar (<code>F5</code>) diretamente em <code>/movie/278</code> (<em>Um Sonho de Liberdade</em>) sem erro 404!</li>
+                </ul>
+            </li>
+        </ol>
+
+        <div class="callout-dica">
+            <p><strong>🎓 Encerramento Oficial da Trilha React Frontend (Módulos 1 a 13 &mdash; Aulas 1 a 378):</strong></p>
+            <p>Parabéns por chegar ao fim de toda a documentação de estudo da trilha <strong>React Frontend</strong>! Ao longo destes 13 módulos, você dominou a jornada completa de um engenheiro Front-end moderno:</p>
+            <ul>
+                <li><strong>Fundamentos &amp; UI (Módulos 1&ndash;5):</strong> JSX, Componentes, Props, Listas, <code>useState</code>, CSS Modules e Formulários Controlados.</li>
+                <li><strong>Arquitetura Reativa &amp; Roteamento (Módulos 6&ndash;9):</strong> Máquina de Estados (Secret Word), HTTP + Custom Hooks (<code>useFetch</code>), React Router v6+ e Context API.</li>
+                <li><strong>Full-Stack, Performance &amp; Produção (Módulos 10&ndash;13):</strong> Firebase Auth/Firestore (MiniBlog), os 10 Hooks do React a fundo, MERN + Redux Toolkit (ReactGram), Deploy SPA (GitHub Pages/Vercel), ES6+, REST, TypeScript estrito e integração profissional com APIs externas (TMDB MoviesLib).</li>
+            </ul>
+        </div>
+    </div>
+</section>

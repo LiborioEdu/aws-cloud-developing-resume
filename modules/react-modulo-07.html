@@ -1,0 +1,607 @@
+<span class="anchor" id="react-modulo-7"></span>
+<section data-module-id="react-modulo-7">
+    <h1>7. Requisições HTTP com React &mdash; JSON Server, <code>useEffect</code> e Custom Hook <code>useFetch</code></h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. API FAKE COM JSON SERVER E useEffect (AULAS 90 A 92)     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react7-jsonserver-useeffect"></span>
+    <h2>1. API Fake com JSON Server e Ciclo de Vida no <code>useEffect</code> (Aulas 90 a 92)</h2>
+    <p>Até aqui, nossos componentes trabalhavam com arrays e objetos armazenados apenas na memória local do JavaScript. Em aplicações reais de mercado, o frontend React atua como um consumidor de <strong>APIs RESTful</strong> (construídas em Node.js, Python/Django, Java, Go ou AWS): ele busca dados do servidor (<strong><code>GET</code></strong>), envia novos cadastros (<strong><code>POST</code></strong>), atualiza informações (<strong><code>PUT</code> / <code>PATCH</code></strong>) e remove registros (<strong><code>DELETE</code></strong>) através do protocolo <strong>HTTP</strong>.</p>
+
+    <h3>1.1 Simulando um Backend REST Completo com <code>json-server</code> (Aula 91)</h3>
+    <p>Durante o desenvolvimento frontend (ou ao estudar requisições HTTP), nem sempre temos uma API backend pronta rodando. A ferramenta padrão da indústria para criar uma <strong>API RESTful Fake 100% funcional em 30 segundos</strong> a partir de um simples arquivo JSON é o pacote <strong><code>json-server</code></strong>:</p>
+    <ol>
+        <li>
+            <p><strong>Instalação no Projeto:</strong></p>
+            <pre><code class="language-bash">npm install json-server</code></pre>
+        </li>
+        <li>
+            <p><strong>Criação do Banco de Dados Local (<code>data/db.json</code>):</strong> Na raiz do projeto, criamos uma pasta <code>data/</code> com o arquivo <code>db.json</code>. Cada chave principal do objeto JSON (<code>"products"</code>) transforma-se automaticamente em uma <strong>rota REST completa</strong> (<code>http://localhost:3000/products</code>):</p>
+            <pre><code class="language-json">{
+  "products": [
+    { "id": "1", "name": "Camisa", "price": 59.9 },
+    { "id": "2", "name": "Calça vermelha", "price": 90 },
+    { "id": "3", "name": "Boné aba reta", "price": 29.9 }
+  ]
+}</code></pre>
+        </li>
+        <li>
+            <p><strong>Configuração do Script <code>"server"</code> no <code>package.json</code>:</strong> Adicionamos o atalho <code>"server"</code> dentro da seção <code>"scripts"</code> do <code>package.json</code>:</p>
+            <pre><code class="language-json">"scripts": {
+  "dev": "vite",
+  "build": "vite build",
+  "server": "json-server --watch data/db.json --port 3000"
+}</code></pre>
+            <ul>
+                <li>Ao abrir dois terminais &mdash; um rodando <strong><code>npm run server</code></strong> (API na porta <code>3000</code>) e outro rodando <strong><code>npm run dev</code></strong> (React/Vite na porta <code>5173</code>) &mdash; você tem um ambiente Full-Stack completo! Qualquer <code>POST</code> ou <code>DELETE</code> disparado pelo React altera fisicamente o arquivo <code>data/db.json</code> em tempo real!</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>1.2 A Importância do <code>useEffect</code> nas Requisições HTTP (Aula 92)</h3>
+    <p>Por que <strong>jamais</strong> podemos chamar <code>fetch('http://localhost:3000/products')</code> diretamente solto no corpo da função do componente?</p>
+    <p>Imagine o que acontece se você colocar um <code>fetch()</code> fora do <code>useEffect</code>:</p>
+    <ol>
+        <li>O componente monta e executa <code>fetch()</code>;</li>
+        <li>Quando a resposta chega, o <code>.then()</code> chama <code>setProducts(dados)</code> para salvar os produtos no estado;</li>
+        <li><strong>Chamar <code>setProducts()</code> dispara uma nova renderização do componente!</strong></li>
+        <li>Na nova renderização, a função do componente roda do início ao fim novamente &rarr; encontra o <code>fetch()</code> solto &rarr; faz outra requisição HTTP &rarr; chama <code>setProducts()</code> de novo &rarr; <strong>entra em um Loop Infinito de Requisições (Auto-DDoS)</strong> que trava a aba do navegador em poucos segundos!</li>
+    </ol>
+    <p><strong>A Solução &mdash; <code>useEffect</code> com Array de Dependências Vazio <code>[]</code>:</strong> Quando envelopamos a chamada HTTP de busca inicial dentro de <code>useEffect(() =&gt; { ... }, [])</code>, o array vazio <code>[]</code> no segundo argumento instrui o React: <em>"Execute esta requisição <code>GET</code> <strong>apenas uma única vez</strong>, logo após o componente ser montado na tela!"</em></p>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Armadilha Clássica: Por Que a Função do <code>useEffect</code> NÃO Pode Ser <code>async</code> Diretamente?</strong></p>
+        <p>Muitos desenvolvedores tentam escrever <code>useEffect(async () =&gt; { ... }, [])</code> e recebem imediatamente um alerta vermelho do React no console:</p>
+        <pre><code class="language-jsx">// ❌ ERRADO: Nunca coloque async diretamente no callback do useEffect!
+useEffect(async () =&gt; {
+  const res = await fetch(url);
+}, []);
+
+// ✅ CORRETO: Crie uma função async interna dentro do useEffect e chame-a logo abaixo!
+useEffect(() =&gt; {
+  async function fetchData() {
+    const res = await fetch(url);
+    const data = await res.json();
+    setProducts(data);
+  }
+  fetchData();
+}, []);</code></pre>
+        <p><strong>Motivo Técnico Oficial:</strong> Toda função marcada com <code>async</code> em JavaScript retorna obrigatoriamente uma <strong><code>Promise</code></strong>. Porém, o motor do React exige que o callback do <code>useEffect</code> retorne <strong>nada (<code>undefined</code>)</strong> ou uma <strong>função síncrona de limpeza (<em>cleanup function</em>)</strong>. Declarar a função <code>async</code> <em>dentro</em> do <code>useEffect</code> resolve o problema com elegância!</p>
+    </div>
+
+    <h3>1.3 Tabela de Rotas Geradas Automaticamente pelo <code>json-server</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Verbo HTTP</th>
+                <th>URL da Requisição</th>
+                <th>Corpo (Body) Necessário?</th>
+                <th>Ação Executada no <code>data/db.json</code></th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>GET</code></strong></td>
+                <td><code>http://localhost:3000/products</code></td>
+                <td>Não</td>
+                <td>Retorna o array JSON com todos os produtos cadastrados</td>
+            </tr>
+            <tr>
+                <td><strong><code>GET</code></strong></td>
+                <td><code>http://localhost:3000/products/2</code></td>
+                <td>Não</td>
+                <td>Retorna apenas o objeto do produto cujo <code>id</code> é <code>"2"</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>POST</code></strong></td>
+                <td><code>http://localhost:3000/products</code></td>
+                <td><strong>Sim</strong> (<code>JSON.stringify({ name, price })</code>)</td>
+                <td>Cria um novo produto, gera o <code>id</code> automaticamente e retorna o objeto criado (<code>201 Created</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>DELETE</code></strong></td>
+                <td><code>http://localhost:3000/products/2</code></td>
+                <td>Não</td>
+                <td>Remove permanentemente o produto de <code>id: "2"</code> do arquivo <code>db.json</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. GET, POST E CARREGAMENTO DINÂMICO (AULAS 93 A 95)        -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react7-get-post"></span>
+    <h2>2. Resgatando Dados (<code>GET</code>), Adicionando (<code>POST</code>) e Carregamento Dinâmico (Aulas 93 a 95)</h2>
+    <p>Antes de abstrairmos as chamadas para um Custom Hook, é fundamental dominar na prática como o navegador conversa com a API usando a <strong>Fetch API nativa do JavaScript (<code>fetch</code>)</strong> combinada com <strong><code>async / await</code></strong> para buscar a lista inicial (<code>GET</code>), cadastrar novos itens via formulário (<code>POST</code>) e atualizar a tela instantaneamente sem recarregar a página.</p>
+
+    <h3>2.1 Resgatando Dados da API com <code>GET</code> (Aula 93)</h3>
+    <p>A operação de leitura (<code>GET</code>) é o comportamento padrão da função <code>fetch(url)</code> quando passamos apenas a URL. Ela ocorre em duas etapas assíncronas (<code>await</code>):</p>
+    <ol>
+        <li><strong><code>const res = await fetch(url)</code></strong>: Aguarda os cabeçalhos da resposta HTTP chegarem do servidor;</li>
+        <li><strong><code>const data = await res.json()</code></strong>: Lê o fluxo de texto JSON do corpo da resposta e faz o <em>parse</em> para um Array ou Objeto JavaScript real, que salvamos no estado com <strong><code>setProducts(data)</code></strong>.</li>
+    </ol>
+
+    <h3>2.2 Enviando Novos Registros com <code>POST</code> (Aula 94)</h3>
+    <p>Diferente do <code>GET</code> (que roda automaticamente ao abrir a página dentro do <code>useEffect</code>), uma requisição <strong><code>POST</code></strong> é disparada por uma <strong>ação explícita do usuário</strong> &mdash; especificamente, na função <strong><code>handleSubmit</code></strong> do nosso formulário!</p>
+    <p>Para enviar um <code>POST</code> com a função <code>fetch(url, configObject)</code>, passamos um <strong>objeto de configuração</strong> no segundo parâmetro contendo três propriedades obrigatórias:</p>
+    <ol>
+        <li><strong><code>method: "POST"</code></strong>: Informa ao servidor que estamos criando um novo recurso;</li>
+        <li><strong><code>headers: { "Content-Type": "application/json" }</code></strong>: Avisa a API que os dados enviados no corpo da requisição estão formatados como JSON (sem esse cabeçalho, servidores como <code>json-server</code>, Express ou Django DRF ignoram o corpo enviado!);</li>
+        <li><strong><code>body: JSON.stringify(product)</code></strong>: Converte o objeto JavaScript <code>{ name, price }</code> em uma <strong>string de texto JSON</strong> para trafegar pela rede HTTP.</li>
+    </ol>
+
+    <h3>2.3 Carregamento Dinâmico no State Pós-POST (Aula 95)</h3>
+    <p>O que acontece logo após o <code>POST</code> salvar o novo produto no <code>db.json</code>? O produto foi salvo no servidor, mas se você não atualizar o estado <code>products</code> no React, <strong>o usuário só verá o produto novo na lista se apertar <code>F5</code> no navegador!</strong></p>
+    <p>Em vez de fazer uma segunda requisição <code>GET</code> para baixar toda a lista de 500 produtos do servidor novamente, aproveitamos o padrão REST:</p>
+    <ul>
+        <li>Toda resposta de um <code>POST</code> bem-sucedido (<code>HTTP 201 Created</code>) <strong>devolve no próprio corpo da resposta o objeto recém-criado já com o <code>id</code> gerado pelo servidor</strong>!</li>
+        <li>Basta extrair esse objeto com <strong><code>const addedProduct = await res.json()</code></strong> e adicioná-lo ao final do nosso estado local usando o <strong>Previous State</strong>:</li>
+    </ul>
+    <pre><code class="language-jsx">setProducts((prevProducts) =&gt; [...prevProducts, addedProduct]);</code></pre>
+
+    <h3>2.4 Código Prático Comentado: Fluxo Completo <code>GET</code> + <code>POST</code> + Atualização Dinâmica (Aulas 93 a 95)</h3>
+    <pre><code class="language-jsx">// Arquivo: src/App.jsx (Versão das Aulas 93, 94 e 95 — Antes da Refatoração para Custom Hook)
+import { useState, useEffect } from 'react';
+import './App.css';
+
+const url = 'http://localhost:3000/products';
+
+function App() {
+  const [products, setProducts] = useState([]);
+
+  // States dos Controlled Inputs do formulário de novo produto
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+
+  // AULA 93: Resgatando dados iniciais da API (GET) uma única vez na montagem
+  useEffect(() =&gt; {
+    async function fetchData() {
+      const res = await fetch(url);
+      const data = await res.json();
+      setProducts(data);
+    }
+
+    fetchData();
+  }, []);
+
+  // AULA 94 e 95: Enviando novo produto (POST) e adicionando dinamicamente na tela
+  const handleSubmit = async (e) =&gt; {
+    e.preventDefault();
+
+    // Monta o objeto com os nomes exatos das propriedades esperadas pela API
+    const product = {
+      name,
+      price,
+    };
+
+    // 1. Dispara a requisição POST configurando método, cabeçalho JSON e body stringificado
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(product),
+    });
+
+    // 2. AULA 95 — Carregamento Dinâmico:
+    // Lemos o produto recém-criado (que agora possui o `id` gerado pelo json-server)
+    const addedProduct = await res.json();
+
+    // Adicionamos o novo produto ao array atual na tela usando Previous State + Spread!
+    setProducts((prevProducts) =&gt; [...prevProducts, addedProduct]);
+
+    // 3. Limpamos os Controlled Inputs para o próximo cadastro
+    setName('');
+    setPrice('');
+  };
+
+  return (
+    &lt;div className="App"&gt;
+      &lt;h1&gt;Lista de Produtos&lt;/h1&gt;
+      &lt;ul&gt;
+        {products.map((product) =&gt; (
+          &lt;li key={product.id}&gt;
+            {product.name} - R$: {product.price}
+          &lt;/li&gt;
+        ))}
+      &lt;/ul&gt;
+
+      &lt;div className="add-product"&gt;
+        &lt;form onSubmit={handleSubmit}&gt;
+          &lt;label&gt;
+            Nome:
+            &lt;input
+              type="text"
+              value={name}
+              name="name"
+              onChange={(e) =&gt; setName(e.target.value)}
+            /&gt;
+          &lt;/label&gt;
+          &lt;label&gt;
+            Preço:
+            &lt;input
+              type="number"
+              value={price}
+              name="price"
+              onChange={(e) =&gt; setPrice(e.target.value)}
+            /&gt;
+          &lt;/label&gt;
+          &lt;input type="submit" value="Criar" /&gt;
+        &lt;/form&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. CUSTOM HOOK useFetch (AULAS 96 E 97)                     -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react7-custom-hook-usefetch"></span>
+    <h2>3. Custom Hook <code>useFetch</code>: Abstraindo <code>GET</code> e Refatorando o <code>POST</code> (Aulas 96 e 97)</h2>
+    <p>Imagine que a sua aplicação cresceu e agora possui 15 telas diferentes (Produtos, Clientes, Pedidos, Categorias, Fornecedores...). Se você tiver que copiar e colar <code>useState</code>, <code>useEffect</code>, <code>fetch</code>, <code>headers</code> e <code>JSON.stringify</code> dentro de todas as 15 telas, o código ficará poluído e difícil de dar manutenção.</p>
+    <p>Para resolver isso, a arquitetura oficial do React utiliza <strong>Custom Hooks</strong>: criamos um arquivo dedicado <strong><code>src/hooks/useFetch.js</code></strong> que encapsula toda a inteligência de comunicação HTTP e pode ser reutilizado em qualquer componente com <strong>uma única linha de código</strong>!</p>
+
+    <h3>3.1 O que é um Custom Hook e Como Ele Funciona? (Aula 96)</h3>
+    <ul>
+        <li>Um <strong>Custom Hook</strong> é uma função JavaScript comum cujo nome começa obrigatoriamente com a palavra <strong><code>use</code></strong> (como <code>useFetch</code>, <code>useAuth</code>, <code>useForm</code>) e que utiliza Hooks nativos do React (<code>useState</code>, <code>useEffect</code>) em seu interior.</li>
+        <li><strong>Abstraindo o <code>GET</code> (Aula 96):</strong> O <code>useFetch(url)</code> recebe a URL da API como parâmetro, declara internamente <code>const [data, setData] = useState(null)</code>, faz o <code>fetch(url)</code> dentro de um <code>useEffect</code> e retorna <code>{ data }</code> para o componente!</li>
+        <li><strong>Dica Sintática no Componente (<code>data: items</code>):</strong> Quando desestruturamos o retorno no <code>App.jsx</code>, podemos <strong>renomear</strong> a propriedade genérica <code>data</code> para um nome semântico como <code>items</code> usando dois-pontos:</li>
+    </ul>
+    <pre><code class="language-jsx">const { data: items } = useFetch(url);</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Atenção ao Valor Inicial <code>null</code> do <code>useFetch</code>:</strong></p>
+        <p>No Custom Hook <code>useFetch</code>, o estado <code>data</code> começa valendo <strong><code>null</code></strong> enquanto a resposta da API ainda não chegou. Se no JSX você escrever diretamente <code>{items.map(...)}</code> sem verificar se <code>items</code> já carregou, o React quebrará no primeiro render com o erro fatal: <code>TypeError: Cannot read properties of null (reading 'map')</code>! <strong>Sempre proteja o <code>.map()</code> com curto-circuito: <code>{items &amp;&amp; items.map(...)}</code>!</strong></p>
+    </div>
+
+    <h3>3.2 Refatorando o <code>POST</code> para Dentro do <code>useFetch</code> com <code>httpConfig</code> e <code>callFetch</code> (Aula 97)</h3>
+    <p>Para que o nosso Custom Hook <code>useFetch</code> também execute requisições <strong><code>POST</code></strong> e atualize a lista automaticamente ao terminar, criamos uma máquina de estados reativa coordenada por <strong>dois <code>useEffect</code>s</strong> dentro do <code>useFetch.js</code>:</p>
+    <ol>
+        <li>
+            <p><strong>A Função Auxiliar <code>httpConfig(data, method)</code>:</strong></p>
+            <ul>
+                <li>O componente <code>App.jsx</code> não monta mais cabeçalhos nem chama <code>JSON.stringify</code>. Ele apenas chama <code>httpConfig(product, "POST")</code>.</li>
+                <li>Dentro do hook, <code>httpConfig</code> monta o objeto de configuração (<code>method</code>, <code>headers</code>, <code>body</code>) e salva nos estados <code>config</code> e <code>method</code>.</li>
+            </ul>
+        </li>
+        <li>
+            <p><strong>O 2º <code>useEffect</code> (Vigia <code>[config, method, url]</code> e executa o <code>POST</code>):</strong></p>
+            <ul>
+                <li>Assim que <code>config</code> é preenchido, esse efeito dispara <code>await fetch(url, config)</code>.</li>
+                <li>Quando o <code>POST</code> termina no servidor, ele salva a resposta no estado gatilho <strong><code>setCallFetch(json)</code></strong>!</li>
+            </ul>
+        </li>
+        <li>
+            <p><strong>O 1º <code>useEffect</code> (Vigia <code>[url, callFetch]</code> e re-executa o <code>GET</code>):</strong></p>
+            <ul>
+                <li>Como <code>callFetch</code> está na lista de dependências <code>[url, callFetch]</code> do primeiro <code>useEffect</code>, toda vez que um <code>POST</code> termina e altera <code>callFetch</code>, <strong>o <code>useEffect</code> do <code>GET</code> roda novamente sozinho</strong>, trazendo a lista atualizada do servidor!</li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>3.3 Tabela da Máquina de Estados do Custom Hook <code>useFetch</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Estado Interno no <code>useFetch</code></th>
+                <th>Valor Inicial</th>
+                <th>Papel na Orquestração do Hook</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong><code>data</code></strong></td>
+                <td><code>null</code></td>
+                <td>Armazena o array ou objeto JSON retornado pelo <code>GET</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>config</code></strong></td>
+                <td><code>null</code></td>
+                <td>Guarda o objeto <code>{ method, headers, body }</code> montado por <code>httpConfig</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>method</code></strong></td>
+                <td><code>null</code></td>
+                <td>Identifica qual operação mutável deve rodar (<code>"POST"</code> ou <code>"DELETE"</code>)</td>
+            </tr>
+            <tr>
+                <td><strong><code>callFetch</code></strong></td>
+                <td><code>false</code></td>
+                <td><strong>Gatilho Reativo:</strong> Muda de valor após cada <code>POST</code>/<code>DELETE</code> para acionar um novo <code>GET</code></td>
+            </tr>
+            <tr>
+                <td><strong><code>loading</code></strong></td>
+                <td><code>false</code></td>
+                <td>Indica (<code>true</code>/<code>false</code>) se há uma requisição em andamento na rede (Aula 98)</td>
+            </tr>
+            <tr>
+                <td><strong><code>error</code></strong></td>
+                <td><code>null</code></td>
+                <td>Guarda a mensagem de erro caso a requisição falhe no bloco <code>catch</code> (Aula 100)</td>
+            </tr>
+            <tr>
+                <td><strong><code>itemId</code></strong></td>
+                <td><code>null</code></td>
+                <td>Guarda o ID do registro a ser excluído na rota <code>${url}/${itemId}</code> (Tarefa 6)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. ESTADO DE LOADING E TRATAMENTO DE ERROS (AULAS 98 A 100) -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react7-loading-erros"></span>
+    <h2>4. Estado de Loading (<code>GET</code>/<code>POST</code>) e Tratamento de Erros com <code>Try/Catch</code> (Aulas 98 a 100)</h2>
+    <p>Em um ambiente local (<code>localhost</code>), a resposta do <code>json-server</code> leva poucos milissegundos. Mas na internet real (especialmente em conexões móveis 4G), uma requisição HTTP pode demorar de <code>500ms</code> a <code>3 segundos</code>, ou até mesmo falhar caso o servidor caia ou a internet do usuário oscile.</p>
+    <p>Uma interface profissional <strong>nunca deixa o usuário olhando para uma tela em branco sem feedback</strong> e <strong>nunca permite que o usuário clique 5 vezes seguidas no botão "Criar"</strong> enquanto a requisição ainda está viajando pela rede.</p>
+
+    <h3>4.1 Estado de Loading no <code>GET</code> e Bloqueio de Botão no <code>POST</code> (Aulas 98 e 99)</h3>
+    <p>Dentro do <code>useFetch</code>, criamos o estado booleano <strong><code>const [loading, setLoading] = useState(false)</code></strong>:</p>
+    <ol>
+        <li><strong>No início do <code>fetchData</code> (antes do <code>await fetch</code>):</strong> Chamamos <strong><code>setLoading(true)</code></strong>.</li>
+        <li><strong>Ao terminar o <code>await res.json()</code>:</strong> Chamamos <strong><code>setLoading(false)</code></strong>.</li>
+        <li>
+            <p><strong>Como usamos o <code>loading</code> no JSX do <code>App.jsx</code> (Aula 99):</strong></p>
+            <ul>
+                <li><strong>Durante o carregamento da lista:</strong> Exibimos <code>{loading &amp;&amp; &lt;p&gt;Carregando dados...&lt;/p&gt;}</code>.</li>
+                <li><strong>No botão de Submit do formulário (<code>POST</code>):</strong> Enquanto <code>loading</code> for <code>true</code>, desabilitamos ou ocultamos o botão de envio (<code>{!loading &amp;&amp; &lt;input type="submit" value="Criar" /&gt;}</code> ou <code>&lt;input type="submit" disabled value="Aguarde..." /&gt;</code>), <strong>impedindo cliques duplos e cadastros duplicados no banco!</strong></li>
+            </ul>
+        </li>
+    </ol>
+
+    <h3>4.2 Tratamento de Erros de Rede com <code>try / catch</code> (Aula 100)</h3>
+    <p>O que acontece se o servidor backend (<code>json-server</code>) for desligado ou o usuário perder a conexão Wi-Fi? A função <code>await fetch(url)</code> lança uma exceção de rede! Se ela não for capturada, a aplicação React inteira sofre um crash na tela.</p>
+    <p>Para blindar o <code>useFetch</code>, envolvemos a chamada <code>await fetch(url)</code> em um bloco <strong><code>try / catch</code></strong> e criamos o estado <strong><code>const [error, setError] = useState(null)</code></strong>:</p>
+
+    <pre><code class="language-javascript">// Aula 100: Estrutura Try / Catch dentro do useFetch
+setLoading(true);
+
+try {
+  const res = await fetch(url);
+  const json = await res.json();
+  setData(json);
+  setError(null); // Limpa qualquer erro anterior caso a conexão tenha voltado
+} catch (error) {
+  console.log(error.message);
+  setError('Houve algum erro ao carregar os dados!');
+}
+
+setLoading(false);</code></pre>
+
+    <p>No <code>App.jsx</code>, basta verificar:</p>
+    <ul>
+        <li><code>{error &amp;&amp; &lt;p&gt;{error}&lt;/p&gt;}</code>: Exibe a mensagem amigável para o usuário;</li>
+        <li><code>{!error &amp;&amp; &lt;ul&gt;...&lt;/ul&gt;}</code>: Só tenta renderizar a lista se não houver erro!</li>
+    </ul>
+
+    <div class="callout-dica">
+        <p><strong>💡 Detalhe Sênior sobre a Fetch API Nativa (Erros 404 e 500 vs. Falha de Rede):</strong></p>
+        <p>A função <code>fetch()</code> nativa do navegador só pula automaticamente para o bloco <code>catch</code> quando ocorre uma <strong>falha física de rede ou DNS</strong> (ex: servidor desligado / sem internet). Se o servidor responder com erro de rota <code>HTTP 404 (Not Found)</code> ou erro interno <code>HTTP 500</code>, o <code>fetch</code> considera que a comunicação HTTP ocorreu e <strong>não lança exceção sozinho</strong>! Para capturar erros <code>4xx</code> e <code>5xx</code> no mesmo <code>catch</code>, adicione sempre a verificação <strong><code>if (!res.ok) throw new Error('Falha HTTP');</code></strong> logo abaixo do <code>await fetch(url)</code>.</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. PRÁTICA GUIADA & DESAFIO TAREFA 6 (AULA 101)             -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react7-lab"></span>
+    <div class="lab-section">
+        <h2>5. Prática Guiada &amp; Desafio (Tarefa 6: Método <code>DELETE</code> no <code>useFetch</code> e Aplicação Completa)</h2>
+        <p>Para fechar o <strong>Módulo 7 (Seção 7 &mdash; Aula 101)</strong>, vamos resolver o desafio prático oficial <strong>Tarefa 6</strong>, expandindo o nosso Custom Hook <strong><code>useFetch.js</code></strong> para suportar a exclusão de registros via verbo HTTP <strong><code>DELETE</code></strong> e integrando o botão <em>"Excluir"</em> em cada produto da lista no <code>App.jsx</code>!</p>
+
+        <h3>5.1 Enunciado Oficial da Tarefa 6 (Aula 101)</h3>
+        <ol>
+            <li>No Custom Hook <strong><code>src/hooks/useFetch.js</code></strong>, adicione um estado <strong><code>itemId</code></strong> para armazenar o ID do item que será deletado.</li>
+            <li>Na função <strong><code>httpConfig(data, method)</code></strong>, adicione uma condição <code>else if (method === "DELETE")</code> que configura o método <code>"DELETE"</code>, atualiza <code>setMethod("DELETE")</code> e salva o ID recebido em <code>setItemId(data)</code>.</li>
+            <li>No segundo <code>useEffect</code> do <code>useFetch.js</code>, adicione o tratamento para <code>else if (method === "DELETE")</code>, montando a URL de exclusão no padrão REST <strong><code>${url}/${itemId}</code></strong>, executando o <code>fetch(deleteUrl, config)</code> e atualizando <code>setCallFetch(json)</code> para recarregar a lista automaticamente.</li>
+            <li>No <strong><code>src/App.jsx</code></strong>, adicione um botão <strong>"Excluir"</strong> ao lado de cada produto renderizado e conecte-o a uma função <code>handleRemove(product.id)</code> que chama <code>httpConfig(id, "DELETE")</code>.</li>
+        </ol>
+
+        <h3>5.2 Passo 1: O Custom Hook <code>src/hooks/useFetch.js</code> Completo (GET + POST + Loading + Error + DELETE)</h3>
+        <pre><code class="language-javascript">// Arquivo: src/hooks/useFetch.js (Versão Final Completa — Aulas 96 a 101 + Tarefa 6)
+import { useState, useEffect } from 'react';
+
+export const useFetch = (url) =&gt; {
+  const [data, setData] = useState(null);
+
+  // Aula 97: States para controle de configuração e gatilho de re-fetch
+  const [config, setConfig] = useState(null);
+  const [method, setMethod] = useState(null);
+  const [callFetch, setCallFetch] = useState(false);
+
+  // Aula 98: State de carregamento (loading)
+  const [loading, setLoading] = useState(false);
+
+  // Aula 100: State para tratamento de erros (try/catch)
+  const [error, setError] = useState(null);
+
+  // Aula 101 (Tarefa 6): State para guardar o ID do produto a ser deletado
+  const [itemId, setItemId] = useState(null);
+
+  // Configurador universal para requisições de escrita (POST e DELETE)
+  const httpConfig = (data, method) =&gt; {
+    if (method === 'POST') {
+      setConfig({
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(data),
+      });
+      setMethod('POST');
+    } else if (method === 'DELETE') {
+      // Tarefa 6: No DELETE não há body; o parâmetro `data` recebido é o próprio ID do item!
+      setConfig({
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+      setMethod('DELETE');
+      setItemId(data);
+    }
+  };
+
+  // 1º useEffect: Executa o GET inicial e re-executa sempre que `callFetch` mudar
+  useEffect(() =&gt; {
+    const fetchData = async () =&gt; {
+      // Aula 98: Ativa o loading antes de iniciar a chamada de rede
+      setLoading(true);
+
+      // Aula 100: Bloco Try/Catch para capturar quedas de servidor ou falhas HTTP
+      try {
+        const res = await fetch(url);
+        if (!res.ok) {
+          throw new Error(`Erro HTTP: ${res.status}`);
+        }
+        const json = await res.json();
+
+        setData(json);
+        setError(null);
+      } catch (error) {
+        console.log(error.message);
+        setError('Houve algum erro ao carregar os dados!');
+      }
+
+      setLoading(false);
+    };
+
+    fetchData();
+  }, [url, callFetch]);
+
+  // 2º useEffect: Executa o POST (Aula 97) ou o DELETE (Aula 101 — Tarefa 6)
+  useEffect(() =&gt; {
+    const httpRequest = async () =&gt; {
+      if (method === 'POST') {
+        let fetchOptions = [url, config];
+        const res = await fetch(...fetchOptions);
+        const json = await res.json();
+
+        // Aciona o gatilho para o 1º useEffect buscar a lista atualizada!
+        setCallFetch(json);
+      } else if (method === 'DELETE') {
+        // Tarefa 6: Monta a rota RESTful com o ID do recurso (ex: http://localhost:3000/products/3)
+        const deleteUrl = `${url}/${itemId}`;
+        const res = await fetch(deleteUrl, config);
+        const json = await res.json();
+
+        // Aciona o gatilho para o 1º useEffect atualizar a lista sem o item removido!
+        setCallFetch(json);
+      }
+    };
+
+    httpRequest();
+  }, [config, method, url, itemId]);
+
+  return { data, httpConfig, loading, error };
+};</code></pre>
+
+        <h3>5.3 Passo 2: O Componente <code>src/App.jsx</code> Completo Consumindo o <code>useFetch</code></h3>
+        <pre><code class="language-jsx">// Arquivo: src/App.jsx (Implementação Completa — Aulas 90 a 101 + Gabarito da Tarefa 6)
+import { useState } from 'react';
+import './App.css';
+import { useFetch } from './hooks/useFetch';
+
+const url = 'http://localhost:3000/products';
+
+function App() {
+  // 1. Consumindo o nosso Custom Hook useFetch (renomeando data para items)
+  const { data: items, httpConfig, loading, error } = useFetch(url);
+
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+
+  // 2. Aula 97: Cadastro de novo produto usando httpConfig(..., "POST")
+  const handleSubmit = async (e) =&gt; {
+    e.preventDefault();
+
+    const product = {
+      name,
+      price,
+    };
+
+    httpConfig(product, 'POST');
+
+    // Reset dos Controlled Inputs
+    setName('');
+    setPrice('');
+  };
+
+  // 3. Aula 101 (Tarefa 6): Exclusão de produto pelo ID usando httpConfig(id, "DELETE")
+  const handleRemove = (id) =&gt; {
+    httpConfig(id, 'DELETE');
+  };
+
+  return (
+    &lt;div className="App"&gt;
+      &lt;h1&gt;Lista de Produtos&lt;/h1&gt;
+
+      {/* Aula 99: Exibição condicional do estado de Loading */}
+      {loading &amp;&amp; &lt;p&gt;Carregando dados...&lt;/p&gt;}
+
+      {/* Aula 100: Exibição condicional de Erro caso a API falhe */}
+      {error &amp;&amp; &lt;p&gt;{error}&lt;/p&gt;}
+
+      {/* Lista de produtos (só renderiza quando não há erro e items já está disponível) */}
+      {!error &amp;&amp; (
+        &lt;ul&gt;
+          {items &amp;&amp;
+            items.map((product) =&gt; (
+              &lt;li key={product.id}&gt;
+                {product.name} - R$: {product.price}{' '}
+                {/* Tarefa 6: Botão que dispara a remoção passando product.id */}
+                &lt;button onClick={() =&gt; handleRemove(product.id)}&gt;
+                  Excluir
+                &lt;/button&gt;
+              &lt;/li&gt;
+            ))}
+        &lt;/ul&gt;
+      )}
+
+      &lt;div className="add-product"&gt;
+        &lt;form onSubmit={handleSubmit}&gt;
+          &lt;label&gt;
+            Nome:
+            &lt;input
+              type="text"
+              value={name}
+              name="name"
+              required
+              onChange={(e) =&gt; setName(e.target.value)}
+            /&gt;
+          &lt;/label&gt;
+          &lt;label&gt;
+            Preço:
+            &lt;input
+              type="number"
+              value={price}
+              name="price"
+              required
+              onChange={(e) =&gt; setPrice(e.target.value)}
+            /&gt;
+          &lt;/label&gt;
+
+          {/* Aula 99: Prevenção de duplo clique no POST enquanto loading estiver ativo */}
+          {loading &amp;&amp; &lt;input type="submit" disabled value="Aguarde" /&gt;}
+          {!loading &amp;&amp; &lt;input type="submit" value="Criar" /&gt;}
+        &lt;/form&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default App;</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>🎯 Checklist de Autoavaliação do Módulo 7 (Conclusão da Seção &mdash; Aula 101):</strong></p>
+            <ul>
+                <li>Você sabe subir uma API REST local com <code>json-server --watch data/db.json</code> e explicar por que chamadas <code>fetch()</code> de carregamento inicial devem ficar dentro de <code>useEffect(..., [])</code>?</li>
+                <li>Você sabe explicar por que <code>useEffect(async () =&gt; ...)</code> é proibido no React e como declarar a função <code>async</code> internamente?</li>
+                <li>Você domina a montagem de uma requisição <code>POST</code> com <code>method: 'POST'</code>, <code>headers: { 'Content-Type': 'application/json' }</code> e <code>body: JSON.stringify(objeto)</code>?</li>
+                <li>Você compreende como os dois <code>useEffect</code>s dentro do Custom Hook <code>useFetch</code> conversam através do estado gatilho <code>callFetch</code> para recarregar os dados automaticamente após um <code>POST</code> ou <code>DELETE</code>?</li>
+                <li>Você sempre protege chamadas de rede com estado de <code>loading</code> (desabilitando o botão de submit contra cliques duplos) e blocos <code>try / catch</code> exibindo feedback de <code>error</code> amigável?</li>
+            </ul>
+        </div>
+    </div>
+</section>

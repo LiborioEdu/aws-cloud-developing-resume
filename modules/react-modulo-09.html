@@ -1,0 +1,550 @@
+<span class="anchor" id="react-modulo-9"></span>
+<section data-module-id="react-modulo-9">
+    <h1>9. Context API do React &mdash; Estado Compartilhado, Custom Hooks e <code>useReducer</code></h1>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 1. O QUE É CONTEXT API E PROP DRILLING (AULAS 116 E 117)    -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react9-intro-prop-drilling"></span>
+    <h2>1. O que é Context API, Prop Drilling e Quando Usar (Aulas 116 e 117)</h2>
+    <p>Nos módulos anteriores, aprendemos que o fluxo natural de dados no React é <strong>unidirecional de cima para baixo (Pai &rarr; Filho)</strong> por meio de <code>props</code>, e que quando dois irmãos precisam dividir o mesmo dado, elevamos o estado para o pai comum (<em>State Lift</em>).</p>
+    <p>Esse modelo funciona perfeitamente para componentes próximos. Porém, quando nossa aplicação cresce e passa a ter <strong>várias páginas roteadas com React Router</strong> e árvores de componentes com 4, 5 ou 6 níveis de profundidade, surge um problema estrutural clássico: o <strong>Prop Drilling</strong>.</p>
+
+    <h3>1.1 O Problema do <em>Prop Drilling</em> (Perfuração de Props)</h3>
+    <p>Imagine que a sua aplicação precisa saber qual é o <strong>usuário autenticado (<code>user</code>)</strong> ou qual é o <strong>tema visual (<code>light</code> / <code>dark</code>)</strong> tanto no <code>&lt;UserMenu /&gt;</code> (que fica lá no fundo do cabeçalho) quanto nas páginas <code>&lt;Home /&gt;</code>, <code>&lt;About /&gt;</code> e <code>&lt;Products /&gt;</code>. Sem a Context API, você seria obrigado a "perfurar" toda a árvore passando a prop manualmente por componentes intermediários que <strong>nem sequer utilizam aquele dado</strong>:</p>
+    <pre><code class="language-text">&lt;App user={user} /&gt;                          ← Dono do estado
+  └─ &lt;Layout user={user} /&gt;                  ← NÃO usa `user`, apenas repassa!
+       └─ &lt;Header user={user} /&gt;             ← NÃO usa `user`, apenas repassa!
+            └─ &lt;Navbar user={user} /&gt;        ← NÃO usa `user`, apenas repassa!
+                 └─ &lt;UserMenu user={user} /&gt; ← Finalmente consome `user`!</code></pre>
+
+    <p><strong>Quais são os 3 danos do <em>Prop Drilling</em> excessivo?</strong></p>
+    <ol>
+        <li><strong>Acoplamento Indevido:</strong> Componentes genéricos de layout (<code>Layout</code>, <code>Header</code>, <code>Navbar</code>) ficam presos a propriedades que não pertencem à responsabilidade deles.</li>
+        <li><strong>Manutenção Frágil:</strong> Se você precisar renomear <code>user</code> para <code>currentUser</code> ou adicionar uma nova função <code>logout</code>, terá que abrir e editar todos os arquivos da cadeia intermediária.</li>
+        <li><strong>Compartilhamento Rígido Entre Páginas:</strong> Compartilhar estados vivos entre páginas distintas (<code>/</code>, <code>/about</code>, <code>/products</code>) torna o <code>App.jsx</code> inchado e difícil de escalar.</li>
+    </ol>
+
+    <h3>1.2 O que é a Context API?</h3>
+    <p>A <strong>Context API</strong> é um recurso nativo embutido no próprio React (sem instalar nenhuma biblioteca externa) que cria um <strong>canal direto de compartilhamento de dados</strong> para toda uma subárvore de componentes:</p>
+    <ul>
+        <li>Um componente ancestral (<strong>Provider</strong>) declara e fornece um valor global/compartilhado;</li>
+        <li><strong>Qualquer componente descendente</strong>, não importa em qual nível ou em qual página do React Router ele esteja, acessa esse valor diretamente com o Hook <strong><code>useContext()</code></strong>, pulando completamente os componentes intermediários!</li>
+    </ul>
+
+    <h3>1.3 Quando Usar Context API vs. Props vs. Composição (<code>children</code>)? (Documentação Oficial <code>react.dev</code>)</h3>
+    <p>A documentação oficial do React traz um alerta fundamental na seção <em>"Before you use context"</em>: <strong>não use Context API só para economizar duas linhas de props!</strong> Antes de criar um novo Contexto, siga esta escada de decisão arquitetural:</p>
+    <table>
+        <thead>
+            <tr>
+                <th>Estratégia</th>
+                <th>Quando Escolher?</th>
+                <th>Exemplo Real de Aplicação</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>1. Props Diretas</strong></td>
+                <td>Dados trafegando por <strong>1 ou 2 níveis</strong> (Pai &rarr; Filho). Mantém o componente 100% reutilizável e com entradas explícitas.</td>
+                <td><code>&lt;ProductCard name={p.name} price={p.price} /&gt;</code></td>
+            </tr>
+            <tr>
+                <td><strong>2. Composição (<code>children</code>)</strong></td>
+                <td>Um componente intermediário (<code>Layout</code>, <code>Card</code>, <code>Sidebar</code>) só repassa props para um único filho interno. Passe o filho já montado via <code>children</code>!</td>
+                <td><code>&lt;Layout&gt;&lt;UserMenu user={user} /&gt;&lt;/Layout&gt;</code></td>
+            </tr>
+            <tr>
+                <td><strong>3. Context API</strong></td>
+                <td>O mesmo dado precisa ser lido/alterado por <strong>muitos componentes em diferentes profundidades e páginas</strong> da aplicação.</td>
+                <td><strong>Tema (<code>light</code>/<code>dark</code>), Autenticação (<code>user</code>), Idioma (<code>i18n</code>), Preferências de UI, Contador/Carrinho compartilhado entre rotas</strong></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <div class="callout-dica">
+        <p><strong>💡 Regra de Ouro de Arquitetura:</strong> Se um componente depende de um Contexto específico, ele deixa de ser 100% independente fora daquele Provider. Por isso, mantenha componentes visuais atômicos (como <code>&lt;Button /&gt;</code>, <code>&lt;ProductCard /&gt;</code> e <code>&lt;Input /&gt;</code>) recebendo <strong>props puras</strong>, e consuma a <strong>Context API</strong> nas páginas (<code>src/pages/</code>) e nos componentes conectados ao domínio da aplicação!</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 2. CRIANDO CONTEXT, PROVIDER E useContext (AULAS 118 E 119) -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react9-create-provider"></span>
+    <h2>2. Criando Context, Provider Customizado e <code>useContext</code> (Aulas 118 e 119)</h2>
+    <p>Para organizar a Context API de forma escalável no projeto, seguimos a convenção profissional de criar uma pasta dedicada <strong><code>src/context/</code></strong>, onde cada domínio ganha seu próprio arquivo (ex: <code>CounterContext.jsx</code>, <code>TitleColorContext.jsx</code>).</p>
+
+    <h3>2.1 Os 3 Passos Fundamentais para Criar e Consumir um Contexto (Aulas 118 e 119)</h3>
+
+    <h4>Passo 1 &mdash; Criar o Contexto e o Provider Customizado (<code>src/context/CounterContext.jsx</code>)</h4>
+    <p>Em vez de deixar <code>useState</code> jogado no <code>main.jsx</code> ou <code>App.jsx</code>, criamos um <strong>Provider Customizado (<code>CounterContextProvider</code>)</strong> que:</p>
+    <ol>
+        <li>Instancia o contexto com <strong><code>export const CounterContext = createContext(null)</code></strong>;</li>
+        <li>Encapsula o estado (<code>const [counter, setCounter] = useState(5)</code>) e recebe a prop especial <strong><code>{ children }</code></strong>;</li>
+        <li>Envolve <code>{children}</code> com <strong><code>&lt;CounterContext.Provider value={{ counter, setCounter }}&gt;</code></strong>, expondo tanto o valor quanto o setter para toda a árvore interna!</li>
+    </ol>
+
+    <pre><code class="language-jsx">// Arquivo: src/context/CounterContext.jsx (Aula 118)
+import { createContext, useState } from 'react';
+
+// 1. Cria o objeto de Contexto.
+// Passar `null` como valor padrão (defaultValue) é uma boa prática sênior:
+// permite detectar imediatamente se algum componente tentar ler o contexto FORA do Provider!
+export const CounterContext = createContext(null);
+
+// 2. Cria o Provider Customizado que encapsula o estado e abraça {children}
+export function CounterContextProvider({ children }) {
+  const [counter, setCounter] = useState(5);
+
+  return (
+    &lt;CounterContext.Provider value={{ counter, setCounter }}&gt;
+      {children}
+    &lt;/CounterContext.Provider&gt;
+  );
+}</code></pre>
+
+    <h4>Passo 2 &mdash; Envolver a Árvore da Aplicação com o Provider (<code>src/main.jsx</code>)</h4>
+    <p>Para que todas as páginas (<code>Home</code>, <code>About</code>, <code>Products</code>) enxerguem o contexto, abraçamos o <code>&lt;App /&gt;</code> com <code>&lt;CounterContextProvider&gt;</code> no arquivo de inicialização da aplicação (<code>src/main.jsx</code> no Vite ou <code>src/index.js</code> no CRA):</p>
+
+    <pre><code class="language-jsx">// Arquivo: src/main.jsx (Aula 118 — Disponibilizando o Contexto para toda a SPA)
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App.jsx';
+import './index.css';
+
+import { CounterContextProvider } from './context/CounterContext';
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  &lt;React.StrictMode&gt;
+    {/* Todos os componentes e rotas dentro de &lt;App /&gt; agora podem acessar CounterContext! */}
+    &lt;CounterContextProvider&gt;
+      &lt;App /&gt;
+    &lt;/CounterContextProvider&gt;
+  &lt;/React.StrictMode&gt;
+);</code></pre>
+
+    <h4>Passo 3 &mdash; Consumir o Valor em Qualquer Página com <code>useContext</code> (Aula 119)</h4>
+    <p>Em qualquer página da aplicação (<code>Home.jsx</code>, <code>About.jsx</code>, <code>Products.jsx</code>), importamos o Hook <code>useContext</code> e o objeto <code>CounterContext</code>, desestruturando os dados expostos na prop <code>value</code>:</p>
+
+    <pre><code class="language-jsx">// Arquivo: src/pages/Home.jsx (Aula 119 — Consumo direto com useContext)
+import { useContext } from 'react';
+import { CounterContext } from '../context/CounterContext';
+
+function Home() {
+  // Lê diretamente o objeto `value` fornecido pelo &lt;CounterContextProvider&gt; ancestral!
+  const { counter } = useContext(CounterContext);
+
+  return (
+    &lt;div&gt;
+      &lt;h1&gt;Home&lt;/h1&gt;
+      &lt;p&gt;Valor do contador vindo do Contexto: &lt;strong&gt;{counter}&lt;/strong&gt;&lt;/p&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Home;</code></pre>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Atenção ao Erro de Consumo Fora do Provider:</strong></p>
+        <p>Se você esquecer de envolver o <code>&lt;App /&gt;</code> com <code>&lt;CounterContextProvider&gt;</code> no <code>main.jsx</code>, o <code>useContext(CounterContext)</code> devolverá o valor padrão <code>null</code> e a desestruturação <code>const { counter } = useContext(CounterContext)</code> quebrará a tela com <code>TypeError: Cannot destructure property 'counter' of 'useContext(...)' as it is null</code>! Na próxima seção, vamos blindar isso com um <strong>Custom Hook</strong>!</p>
+    </div>
+
+    <div class="callout-dica">
+        <p><strong>💡 Nota de Versão (React 18 vs. React 19):</strong> No React 18, a sintaxe obrigatória para renderizar o provedor é <code>&lt;CounterContext.Provider value={...}&gt;</code>. A partir do React 19, o próprio <code>&lt;CounterContext value={...}&gt;</code> também passou a funcionar como atalho, mas <code>&lt;CounterContext.Provider&gt;</code> continua 100% suportado e garante compatibilidade universal em todos os projetos.</p>
+    </div>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 3. ALTERANDO ESTADO E CUSTOM HOOK (AULAS 120 E 121)         -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react9-alterando-custom-hook"></span>
+    <h2>3. Alterando Estado no Contexto e Custom Hook <code>useCounterContext</code> (Aulas 120 e 121)</h2>
+    <p>Um contexto não serve apenas para leitura estática &mdash; seu verdadeiro poder aparece quando <strong>um componente altera o estado compartilhado</strong> e <strong>todas as outras páginas e componentes da aplicação refletem essa mudança imediatamente</strong>!</p>
+
+    <h3>3.1 Alterando o Valor do Contexto a Partir de um Componente Isolado (Aula 120)</h3>
+    <p>Como o <code>CounterContextProvider</code> disponibilizou <code>{ counter, setCounter }</code> na prop <code>value</code>, podemos criar um componente <code>src/components/ChangeCounter.jsx</code> dedicado a modificar o valor do contador. Ao clicar no botão na <code>Home</code>, o <code>counter</code> sobe de <code>5</code> para <code>6</code>; se você navegar via React Router para <code>/about</code> ou <code>/products</code>, verá que o valor <strong><code>6</code> permanece preservado e sincronizado</strong> em todas as telas!</p>
+
+    <pre><code class="language-jsx">// Arquivo: src/components/ChangeCounter.jsx (Aulas 120 e 121)
+import { useCounterContext } from '../hooks/useCounterContext';
+
+function ChangeCounter() {
+  const { counter, setCounter } = useCounterContext();
+
+  return (
+    &lt;div&gt;
+      {/* Usa Previous State (prev =&gt; prev + 1) para incremento seguro */}
+      &lt;button onClick={() =&gt; setCounter((prev) =&gt; prev + 1)}&gt;
+        Adicionar valor ao contador (Atual: {counter})
+      &lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default ChangeCounter;</code></pre>
+
+    <h3>3.2 Refatorando o Consumo com Custom Hook (<code>useCounterContext</code>) e Guarda Fail-Fast (Aula 121)</h3>
+    <p>Perceba que, na Aula 119, toda página que queria ler o contador precisava fazer <strong>dois imports repetitivos</strong> (<code>useContext</code> do React + <code>CounterContext</code> do arquivo de contexto) e não possuía nenhuma validação amigável caso o Provider estivesse ausente.</p>
+    <p>O padrão profissional adotado em projetos reais é criar um <strong>Custom Hook de Contexto</strong> em <strong><code>src/hooks/useCounterContext.js</code></strong>:</p>
+
+    <pre><code class="language-javascript">// Arquivo: src/hooks/useCounterContext.js (Aula 121 — Custom Hook com Guarda Fail-Fast)
+import { useContext } from 'react';
+import { CounterContext } from '../context/CounterContext';
+
+export const useCounterContext = () =&gt; {
+  const context = useContext(CounterContext);
+
+  // Guarda Fail-Fast: se for usado fora do &lt;CounterContextProvider&gt;, lança erro descritivo na hora!
+  if (!context) {
+    throw new Error(
+      'Contexto não encontrado! Certifique-se de usar useCounterContext() dentro de &lt;CounterContextProvider&gt;.'
+    );
+  }
+
+  return context;
+};</code></pre>
+
+    <h3>3.3 Tabela Comparativa: <code>useContext</code> Direto vs. Custom Hook (<code>useCounterContext</code>)</h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Aspecto</th>
+                <th><code>useContext(CounterContext)</code> Direto (Aula 119)</th>
+                <th>Custom Hook <code>useCounterContext()</code> (Aula 121 &mdash; Padrão Ouro)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Imports por Componente</strong></td>
+                <td><strong>2 imports</strong> (<code>useContext</code> + <code>CounterContext</code>)</td>
+                <td><strong>Apenas 1 import</strong> (<code>useCounterContext</code>)</td>
+            </tr>
+            <tr>
+                <td><strong>Proteção Contra Falta de Provider</strong></td>
+                <td>Quebra com erro genérico <code>Cannot destructure property of null</code></td>
+                <td>Lança erro explícito apontando exatamente qual Provider está faltando</td>
+            </tr>
+            <tr>
+                <td><strong>Encapsulamento e Manutenção</strong></td>
+                <td>Se o contexto mudar de arquivo ou estrutura, exige editar todos os consumidores</td>
+                <td>Mudança isolada dentro de um único arquivo (<code>src/hooks/useCounterContext.js</code>)</td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 4. CONTEXTO COMPLEXO COM useReducer E PERFORMANCE (122-123) -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react9-context-usereducer"></span>
+    <h2>4. Contexto Complexo com <code>useReducer</code> e Performance (Aulas 122 e 123)</h2>
+    <p>Quando o contexto gerencia apenas um valor primitivo simples (como um número <code>counter</code>), um único <code>useState</code> resolve perfeitamente. Mas e quando o contexto precisa gerenciar <strong>várias propriedades conectadas ou regras de transição mais sofisticadas</strong> &mdash; como cor do título, tamanho da fonte, tema global ou os itens e descontos de um carrinho de compras?</p>
+    <p>Para esse cenário, a documentação oficial do React (<code>react.dev/learn/scaling-up-with-reducer-and-context</code>) recomenda o casamento de duas ferramentas nativas: <strong>Context API + <code>useReducer</code></strong>.</p>
+
+    <h3>4.1 Como Funciona o <code>useReducer</code> dentro de um Contexto? (<code>TitleColorContext</code> &mdash; Aulas 122 e 123)</h3>
+    <p>O Hook <strong><code>const [state, dispatch] = useReducer(reducerFn, initialState)</code></strong> funciona de forma semelhante ao padrão Redux:</p>
+    <ol>
+        <li><strong><code>initialState</code>:</strong> O objeto inicial do estado (ex: <code>{ color: 'purple' }</code>).</li>
+        <li><strong><code>reducerFn(state, action)</code>:</strong> Uma <strong>função pura</strong> que recebe o estado atual (<code>state</code>) e um objeto de ação (<code>action</code>, contendo <code>type</code> e opcionalmente <code>payload</code>), usa um <code>switch (action.type)</code> e <strong>retorna obrigatoriamente um novo objeto de estado</strong> (imutabilidade com <code>{ ...state, ... }</code>).</li>
+        <li><strong><code>dispatch({ type: 'RED' })</code>:</strong> Em vez de expor vários <code>setAlgumaCoisa</code> soltos, o contexto expõe a função <code>dispatch</code>. Qualquer componente dispara ações semânticas (<code>dispatch({ type: 'RED' })</code>, <code>dispatch({ type: 'BLUE' })</code>) e toda a lógica de como o estado muda fica centralizada e auditável dentro do <code>reducer</code>!</li>
+    </ol>
+
+    <pre><code class="language-jsx">// 1. Arquivo: src/context/TitleColorContext.jsx (Aulas 122 e 123 — Context + useReducer + useMemo)
+import { createContext, useReducer, useMemo } from 'react';
+
+export const TitleColorContext = createContext(null);
+
+// Função Reducer Pura: concentra todas as transições válidas de estado em um único lugar
+export const titleColorReducer = (state, action) =&gt; {
+  switch (action.type) {
+    case 'RED':
+      return { ...state, color: 'red' };
+    case 'BLUE':
+      return { ...state, color: 'blue' };
+    case 'PURPLE':
+      return { ...state, color: 'purple' };
+    default:
+      // OBRIGATÓRIO: devolve o estado atual intacto para ações desconhecidas
+      return state;
+  }
+};
+
+export function TitleColorContextProvider({ children }) {
+  // Inicializa o reducer com a cor padrão 'purple'
+  const [state, dispatch] = useReducer(titleColorReducer, { color: 'purple' });
+
+  // OTIMIZAÇÃO OFICIAL: memoiza o objeto `value` com useMemo para evitar re-renders
+  // desnecessários nos filhos quando o componente pai do Provider re-renderizar!
+  const value = useMemo(() =&gt; ({ ...state, dispatch }), [state]);
+
+  return (
+    &lt;TitleColorContext.Provider value={value}&gt;
+      {children}
+    &lt;/TitleColorContext.Provider&gt;
+  );
+}</code></pre>
+
+    <pre><code class="language-javascript">// 2. Arquivo: src/hooks/useTitleColorContext.js (Custom Hook do Contexto Complexo)
+import { useContext } from 'react';
+import { TitleColorContext } from '../context/TitleColorContext';
+
+export const useTitleColorContext = () =&gt; {
+  const context = useContext(TitleColorContext);
+
+  if (!context) {
+    throw new Error(
+      'useTitleColorContext() deve ser utilizado dentro de um &lt;TitleColorContextProvider&gt;!'
+    );
+  }
+
+  return context;
+};</code></pre>
+
+    <pre><code class="language-jsx">// 3. Arquivo: src/pages/Home.jsx (Consumindo CounterContext + TitleColorContext via Custom Hooks)
+import ChangeCounter from '../components/ChangeCounter';
+import { useCounterContext } from '../hooks/useCounterContext';
+import { useTitleColorContext } from '../hooks/useTitleColorContext';
+
+function Home() {
+  const { counter } = useCounterContext();
+  const { color, dispatch } = useTitleColorContext();
+
+  // Aula 123: Alterando o contexto complexo disparando uma action via dispatch
+  const setTitleColor = (colorType) =&gt; {
+    dispatch({ type: colorType });
+  };
+
+  return (
+    &lt;div&gt;
+      {/* A cor do título muda dinamicamente em todas as páginas que consumirem color! */}
+      &lt;h1 style={{ color }}&gt;Home&lt;/h1&gt;
+      &lt;p&gt;Valor do contador: {counter}&lt;/p&gt;
+
+      {/* Alterando o contexto simples (useState) */}
+      &lt;ChangeCounter /&gt;
+
+      {/* Alterando o contexto complexo (useReducer) */}
+      &lt;div style={{ marginTop: '16px' }}&gt;
+        &lt;button onClick={() =&gt; setTitleColor('RED')}&gt;Vermelho&lt;/button&gt;
+        &lt;button onClick={() =&gt; setTitleColor('BLUE')}&gt;Azul&lt;/button&gt;
+        &lt;button onClick={() =&gt; setTitleColor('PURPLE')}&gt;Roxo (Padrão)&lt;/button&gt;
+      &lt;/div&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default Home;</code></pre>
+
+    <h3>4.2 Performance na Context API: Como Evitar Re-renders em Cascata</h3>
+    <p>Existe uma característica fundamental da Context API que todo desenvolvedor React precisa conhecer: <strong>toda vez que a referência da prop <code>value</code> de um <code>&lt;Provider value={...}&gt;</code> muda (<code>!Object.is(prev, next)</code>), 100% dos componentes que chamam <code>useContext()</code> naquele contexto re-renderizam</strong>, mesmo que utilizem apenas uma função ou uma fatia do objeto que não mudou!</p>
+    <p><strong>As 3 Boas Práticas Oficiais (<code>react.dev</code>) para Manter a Context API Rápida:</strong></p>
+    <ol>
+        <li><strong>Sempre memoizar objetos no <code>value</code> com <code>useMemo</code>:</strong> Passar <code>value={{ counter, setCounter }}</code> inline cria um novo objeto <code>{}</code> a cada render do componente pai do Provider. Usar <code>useMemo(() =&gt; ({ counter, setCounter }), [counter])</code> evita re-renders falsos.</li>
+        <li><strong>Separar <code>StateContext</code> e <code>DispatchContext</code> (Split Context Pattern):</strong> Como a função <code>dispatch</code> devolvida pelo <code>useReducer</code> <strong>nunca muda de referência durante toda a vida da aplicação</strong>, colocá-la em um contexto separado (<code>TitleColorDispatchContext</code>) faz com que componentes que <strong>apenas disparam ações</strong> (como barras de botões) <strong>nunca re-renderizem quando o estado muda</strong>!</li>
+        <li><strong>Criar Contextos Pequenos por Domínio:</strong> Nunca crie um único <code>MegaAppContext</code> juntando tema, usuário, carrinho e texto digitado em um input de busca! Divida em contextos independentes (<code>CounterContext</code>, <code>TitleColorContext</code>, <code>AuthContext</code>).</li>
+    </ol>
+
+    <div class="callout-alerta">
+        <p><strong>⚠️ Duas Armadilhas Fatais ao Escrever um <code>reducer</code>:</strong></p>
+        <ol>
+            <li><strong>Mutar o estado diretamente (<code>state.color = 'red'; return state;</code>):</strong> Como a referência do objeto em memória não mudou, o React acha que o estado permanece igual e <strong>não atualiza a tela</strong>! Sempre retorne um <strong>novo objeto</strong> com Spread: <code>return { ...state, color: 'red' };</code>.</li>
+            <li><strong>Esquecer a cláusula <code>default:</code> no <code>switch</code>:</strong> Se alguém digitar errado <code>dispatch({ type: 'REED' })</code> e não houver <code>default: return state;</code> (ou um erro explícito), o reducer retornará <code>undefined</code> e destruirá o estado do contexto inteiro!</li>
+        </ol>
+    </div>
+
+    <h3>4.3 Tabela Comparativa: <code>Context + useState</code> vs. <code>Context + useReducer</code></h3>
+    <table>
+        <thead>
+            <tr>
+                <th>Critério</th>
+                <th>Context API + <code>useState</code> (<code>CounterContext</code>)</th>
+                <th>Context API + <code>useReducer</code> (<code>TitleColorContext</code>)</th>
+            </tr>
+        </thead>
+        <tbody>
+            <tr>
+                <td><strong>Complexidade do Estado</strong></td>
+                <td>Ideal para 1 valor simples (contador, booleano, string)</td>
+                <td>Ideal para objetos complexos com múltiplas propriedades e regras</td>
+            </tr>
+            <tr>
+                <td><strong>Como os Filhos Alteram o Estado</strong></td>
+                <td>Chamam <code>setCounter(...)</code> diretamente</td>
+                <td>Disparam ações semânticas <code>dispatch({ type: 'RED', payload })</code></td>
+            </tr>
+            <tr>
+                <td><strong>Onde Ficam as Regras de Negócio?</strong></td>
+                <td>Espalhadas nos componentes que chamam <code>setState</code></td>
+                <td><strong>Centralizadas e puras</strong> dentro da função <code>reducer(state, action)</code></td>
+            </tr>
+            <tr>
+                <td><strong>Estabilidade para Split Context</strong></td>
+                <td><code>setState</code> é estável</td>
+                <td><code>dispatch</code> é 100% estável e permite separar <code>StateContext</code> de <code>DispatchContext</code></td>
+            </tr>
+        </tbody>
+    </table>
+
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <!-- 5. LABORATÓRIO PRÁTICO — TAREFA 8 (AULA 124)                -->
+    <!-- ═══════════════════════════════════════════════════════════ -->
+    <span class="anchor-h2" id="react9-lab"></span>
+    <div class="lab-section">
+        <h2>5. Laboratório Prático Guiado &mdash; Tarefa 8: Sistema Global de Tema e Preferências com Context API + <code>useReducer</code></h2>
+        <p>Para consolidar 100% da <strong>Seção 9 (Aulas 116 a 124)</strong> integrando com o <strong>React Router</strong> do Módulo 8, vamos construir na <strong>Tarefa 8</strong> um <strong>Sistema Global de Preferências e Tema (<code>ThemeAndPrefsContext</code>)</strong> utilizando o padrão avançado oficial da documentação do React: <strong>Context API + <code>useReducer</code> + Separação de <code>StateContext</code> e <code>DispatchContext</code> + Custom Hooks com Guarda Fail-Fast</strong>!</p>
+
+        <h3>5.1 Requisitos do Laboratório Prático (Tarefa 8)</h3>
+        <ol>
+            <li>Criar <code>src/context/ThemeAndPrefsContext.jsx</code> gerenciando o estado inicial <code>{ theme: 'light', fontSize: 16, accentColor: '#2563eb' }</code> via <strong><code>useReducer</code></strong>.</li>
+            <li>
+                <p>Implementar 5 ações no <code>themePrefsReducer</code>:</p>
+                <ul>
+                    <li><code>TOGGLE_THEME</code> (alterna <code>'light'</code> &harr; <code>'dark'</code>);</li>
+                    <li><code>INCREASE_FONT</code> e <code>DECREASE_FONT</code> (com trava segura entre <code>12px</code> e <code>24px</code>);</li>
+                    <li><code>SET_ACCENT_COLOR</code> (lendo a nova cor de <code>action.payload</code>);</li>
+                    <li><code>RESET_PREFS</code> (volta ao estado inicial).</li>
+                </ul>
+            </li>
+            <li>Aplicar o <strong>Split Context Pattern</strong> (separando <code>ThemePrefsStateContext</code> e <code>ThemePrefsDispatchContext</code>) e exportar dois Custom Hooks protegidos: <code>useThemePrefsState()</code> e <code>useThemePrefsDispatch()</code>.</li>
+            <li>Consumir o estado em pelo menos <strong>2 páginas roteadas distintas</strong> (<code>Home</code> e <code>Settings</code> via React Router) comprovando que alterar o tema/fonte em <code>Settings</code> atualiza instantaneamente toda a aplicação sem <em>Prop Drilling</em>.</li>
+        </ol>
+
+        <h3>5.2 Passo 1: O Contexto Split com <code>useReducer</code> (<code>src/context/ThemeAndPrefsContext.jsx</code>)</h3>
+        <pre><code class="language-jsx">// Arquivo: src/context/ThemeAndPrefsContext.jsx (Gabarito da Tarefa 8)
+import { createContext, useContext, useReducer, useMemo } from 'react';
+
+const INITIAL_PREFS = {
+  theme: 'light',
+  fontSize: 16,
+  accentColor: '#2563eb',
+};
+
+// Split Context Pattern: separa leitura (State) de escrita (Dispatch) para máxima performance!
+const ThemePrefsStateContext = createContext(null);
+const ThemePrefsDispatchContext = createContext(null);
+
+function themePrefsReducer(state, action) {
+  switch (action.type) {
+    case 'TOGGLE_THEME':
+      return {
+        ...state,
+        theme: state.theme === 'light' ? 'dark' : 'light',
+      };
+    case 'INCREASE_FONT':
+      return {
+        ...state,
+        fontSize: Math.min(24, state.fontSize + 2),
+      };
+    case 'DECREASE_FONT':
+      return {
+        ...state,
+        fontSize: Math.max(12, state.fontSize - 2),
+      };
+    case 'SET_ACCENT_COLOR':
+      return {
+        ...state,
+        accentColor: action.payload,
+      };
+    case 'RESET_PREFS':
+      return INITIAL_PREFS;
+    default:
+      throw new Error(`Ação não suportada no themePrefsReducer: ${action.type}`);
+  }
+}
+
+export function ThemeAndPrefsProvider({ children }) {
+  const [state, dispatch] = useReducer(themePrefsReducer, INITIAL_PREFS);
+  const memoizedState = useMemo(() =&gt; state, [state]);
+
+  return (
+    &lt;ThemePrefsStateContext.Provider value={memoizedState}&gt;
+      &lt;ThemePrefsDispatchContext.Provider value={dispatch}&gt;
+        {children}
+      &lt;/ThemePrefsDispatchContext.Provider&gt;
+    &lt;/ThemePrefsStateContext.Provider&gt;
+  );
+}
+
+// Custom Hook 1: Para componentes que precisam LER tema, fonte e cor
+export function useThemePrefsState() {
+  const context = useContext(ThemePrefsStateContext);
+  if (!context) {
+    throw new Error('useThemePrefsState deve ser usado dentro de &lt;ThemeAndPrefsProvider&gt;!');
+  }
+  return context;
+}
+
+// Custom Hook 2: Para componentes que APENAS disparam ações (zero re-renders extras!)
+export function useThemePrefsDispatch() {
+  const context = useContext(ThemePrefsDispatchContext);
+  if (!context) {
+    throw new Error('useThemePrefsDispatch deve ser usado dentro de &lt;ThemeAndPrefsProvider&gt;!');
+  }
+  return context;
+}</code></pre>
+
+        <h3>5.3 Passo 2: Painel de Controles (<code>PrefsControls.jsx</code>) e Consumo nas Páginas</h3>
+        <pre><code class="language-jsx">// Arquivo: src/components/PrefsControls.jsx
+// Este componente só consome o DISPATCH — ele não re-renderiza quando o tema ou a fonte mudam!
+import { useThemePrefsDispatch } from '../context/ThemeAndPrefsContext';
+
+function PrefsControls() {
+  const dispatch = useThemePrefsDispatch();
+
+  return (
+    &lt;div className="prefs-toolbar"&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: 'TOGGLE_THEME' })}&gt;
+        Alternar Tema (Claro / Escuro)
+      &lt;/button&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: 'INCREASE_FONT' })}&gt;A+&lt;/button&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: 'DECREASE_FONT' })}&gt;A-&lt;/button&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: 'SET_ACCENT_COLOR', payload: '#dc2626' })}&gt;
+        Destaque Vermelho
+      &lt;/button&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: 'SET_ACCENT_COLOR', payload: '#16a34a' })}&gt;
+        Destaque Verde
+      &lt;/button&gt;
+      &lt;button onClick={() =&gt; dispatch({ type: 'RESET_PREFS' })}&gt;Resetar Padrões&lt;/button&gt;
+    &lt;/div&gt;
+  );
+}
+
+export default PrefsControls;</code></pre>
+
+        <pre><code class="language-jsx">// Arquivo: src/pages/Home.jsx (Consumindo o estado global de tema/fonte sem Prop Drilling)
+import { useThemePrefsState } from '../context/ThemeAndPrefsContext';
+import PrefsControls from '../components/PrefsControls';
+
+function Home() {
+  const { theme, fontSize, accentColor } = useThemePrefsState();
+  const isDark = theme === 'dark';
+
+  return (
+    &lt;main
+      style={{
+        backgroundColor: isDark ? '#0f172a' : '#ffffff',
+        color: isDark ? '#f8fafc' : '#0f172a',
+        fontSize: `${fontSize}px`,
+        padding: '24px',
+        borderRadius: '8px',
+      }}
+    &gt;
+      &lt;h1 style={{ color: accentColor }}&gt;Home — Tema Global ({theme})&lt;/h1&gt;
+      &lt;p&gt;
+        Altere as preferências abaixo e navegue para outra página (ex: /about): o tema, o
+        tamanho da fonte ({fontSize}px) e a cor de destaque permanecem sincronizados!
+      &lt;/p&gt;
+      &lt;PrefsControls /&gt;
+    &lt;/main&gt;
+  );
+}
+
+export default Home;</code></pre>
+
+        <div class="callout-dica">
+            <p><strong>🎯 Checklist de Autoavaliação do Módulo 9 (Conclusão da Seção &mdash; Aula 124):</strong></p>
+            <ul>
+                <li>Você sabe explicar o que é <strong>Prop Drilling</strong> e quando preferir <em>Props/Composição (<code>children</code>)</em> antes de recorrer à Context API?</li>
+                <li>Você domina a criação de um Provider customizado em <code>src/context/</code> envolvendo o <code>&lt;App /&gt;</code> no <code>src/main.jsx</code>?</li>
+                <li>Você sempre encapsula o <code>useContext</code> em um <strong>Custom Hook</strong> (<code>useCounterContext</code>) com validação <em>Fail-Fast</em> caso o componente seja renderizado fora do Provider?</li>
+                <li>Você sabe estruturar contextos complexos combinando <strong>Context API + <code>useReducer</code></strong> (com função pura, <code>switch (action.type)</code> e retorno imutável com <code>{ ...state }</code>)?</li>
+                <li>Você entende como <code>useMemo</code> no <code>value</code> e a separação entre <code>StateContext</code> e <code>DispatchContext</code> evitam re-renders desnecessários na árvore React?</li>
+            </ul>
+        </div>
+    </div>
+</section>
