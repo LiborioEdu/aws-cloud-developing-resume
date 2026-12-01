@@ -370,6 +370,661 @@
         }
 
         /**
+         * ====================================================================
+         * VS Code Dark+ Syntax Highlighter & Code Block Enhancer (Offline)
+         * Transforma todos os <pre><code> em blocos estilo VS Code com:
+         * - Barra de aba superior (arquivo/linguagem + botão Copiar)
+         * - Números de linha não-selecionáveis (gutter)
+         * - Syntax highlighting fiel à paleta VS Code Dark+ (single-pass)
+         * ====================================================================
+         */
+        var LANG_LABELS = {
+            js: 'JavaScript',
+            jsx: 'JSX',
+            ts: 'TypeScript',
+            tsx: 'TSX',
+            python: 'Python',
+            css: 'CSS',
+            html: 'HTML',
+            json: 'JSON',
+            yaml: 'YAML',
+            bash: 'Bash',
+            sql: 'SQL',
+            text: 'Text'
+        };
+
+        function escapeHtml(str) {
+            return str
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function normalizeLang(raw) {
+            if (!raw) return null;
+            var l = raw.toLowerCase();
+            if (l === 'javascript' || l === 'js') return 'js';
+            if (l === 'jsx') return 'jsx';
+            if (l === 'typescript' || l === 'ts') return 'ts';
+            if (l === 'tsx') return 'tsx';
+            if (l === 'python' || l === 'py') return 'python';
+            if (l === 'css' || l === 'scss' || l === 'less') return 'css';
+            if (l === 'html' || l === 'xml' || l === 'svg') return 'html';
+            if (l === 'json' || l === 'jsonc') return 'json';
+            if (l === 'yaml' || l === 'yml') return 'yaml';
+            if (l === 'bash' || l === 'sh' || l === 'shell' || l === 'zsh' || l === 'env' || l === 'cli') return 'bash';
+            if (l === 'sql' || l === 'psql' || l === 'postgresql') return 'sql';
+            if (l === 'text' || l === 'plaintext' || l === 'txt') return 'text';
+            return null;
+        }
+
+        function extractFileName(rawCode) {
+            var firstLine = (rawCode.split('\n')[0] || '').trim();
+            if (!/^(\/\/|\/\*|#|<!--|--)/.test(firstLine)) return null;
+            var match = firstLine.match(/([a-zA-Z0-9_./@-]+\.(?:jsx|tsx|js|ts|py|css|html|json|ya?ml|sql|sh|rules|env(?:\.[a-z]+)?|toml|ini|cfg|md)|\.env(?:\.[a-z]+)?|Dockerfile|Makefile)/);
+            if (!match) return null;
+            return match[1].replace(/^[\d.]+\s*/, '');
+        }
+
+        function langFromFileName(fileName) {
+            if (!fileName) return null;
+            if (/\.tsx$/i.test(fileName)) return 'tsx';
+            if (/\.jsx$/i.test(fileName)) return 'jsx';
+            if (/\.ts$/i.test(fileName)) return 'ts';
+            if (/\.(?:js|mjs|cjs|rules)$/i.test(fileName)) return 'js';
+            if (/\.py$/i.test(fileName)) return 'python';
+            if (/\.css$/i.test(fileName)) return 'css';
+            if (/\.html?$/i.test(fileName)) return 'html';
+            if (/\.json$/i.test(fileName)) return 'json';
+            if (/\.ya?ml$/i.test(fileName)) return 'yaml';
+            if (/\.sql$/i.test(fileName)) return 'sql';
+            if (/\.(?:sh|bash|zsh)$|^\.env|Dockerfile|Makefile/i.test(fileName)) return 'bash';
+            return null;
+        }
+
+        function detectLanguage(codeEl, rawCode, fileName) {
+            var classMatch = (codeEl.className || '').match(/language-([a-z0-9_-]+)/i);
+            if (classMatch) {
+                var explicit = normalizeLang(classMatch[1]);
+                if (explicit) return explicit;
+            }
+
+            var byFile = langFromFileName(fileName);
+            if (byFile) return byFile;
+
+            var trimmed = rawCode.trim();
+            if (!trimmed) return 'text';
+
+            // Diagramas ASCII e árvores de diretório
+            if (/[┌┐└┘├┤│─═╔╗╚╝]/.test(trimmed) || /(?:├──|└──)/.test(trimmed)) {
+                return 'text';
+            }
+
+            // JSON puro
+            if ((trimmed[0] === '{' || trimmed[0] === '[' || /^"[a-zA-Z0-9_-]+"\s*:\s*[\[{"]/.test(trimmed)) &&
+                /"[^"]+"\s*:/.test(trimmed) &&
+                !/\b(const|let|var|function|import|def|class)\b/.test(trimmed)) {
+                return 'json';
+            }
+
+            // SQL
+            if (/^\s*(?:--\s.*\n)*\s*(?:SELECT|CREATE\s+(?:TABLE|INDEX|VIEW|OR)|INSERT\s+INTO|UPDATE\s+\w+\s+SET|DELETE\s+FROM|ALTER\s+TABLE|EXPLAIN\s+ANALYZE|BEGIN\b)/i.test(trimmed)) {
+                return 'sql';
+            }
+
+            // HTML puro
+            if (/^\s*(?:<!DOCTYPE|<html|<head|<body|<nav|<header|<section|<div|<form|<ul|<table|<span)/i.test(trimmed) &&
+                !/\b(const|let|var|function|import|export|useState|useEffect)\b/.test(trimmed) &&
+                !/=>/.test(trimmed)) {
+                return 'html';
+            }
+
+            // Python
+            if (/(?:^\s*def\s+\w+\s*\(|^\s*async\s+def\s+\w+|^\s*from\s+[\w.]+\s+import\s+|^\s*class\s+\w+(?:\([^)]*\))?:\s*$|@[a-z_][\w.]*(?:\(|$)|\bNone\b|\bTrue\b|\bFalse\b|\bself\.)/m.test(trimmed) &&
+                !/\b(const|let|function)\b/.test(trimmed)) {
+                return 'python';
+            }
+
+            // CSS
+            if (/^\s*(?:\/\*[\s\S]*?\*\/\s*)*(?:[.#@a-zA-Z*][^{};()=]*)\{\s*[\r\n]+\s*[a-z-]+\s*:/m.test(trimmed) &&
+                !/\b(const|let|function|import|return|def|class)\b/.test(trimmed)) {
+                return 'css';
+            }
+
+            // YAML
+            if (/^(?:[a-zA-Z_][\w-]*:\s*(?:[^\n]*)\n){2,}/m.test(trimmed) &&
+                !/[;{}]/.test(trimmed) &&
+                !/\b(const|let|function|def|import)\b/.test(trimmed)) {
+                return 'yaml';
+            }
+
+            // Bash / Env / CLI
+            if (/^(?:\s*#.*\n)*\s*(?:[$#]\s+)?(?:npm|npx|yarn|pnpm|cd|mkdir|git|python3?|pip|uv|poetry|pytest|docker|docker-compose|celery|uvicorn|gunicorn|aws|curl|sudo|export|chmod|cp|mv|rm|cat|echo|VITE_[A-Z0-9_]+=)/m.test(trimmed)) {
+                return 'bash';
+            }
+
+            // TypeScript / TSX
+            if (/\b(?:interface|type)\s+[A-Z]\w*|\buseState<|:\s*(?:string|number|boolean|React\.|ChangeEvent|FormEvent|MouseEvent|ReactNode)\b/.test(trimmed)) {
+                return /<[A-Za-z][A-Za-z0-9._-]*[\s/>]/.test(trimmed) ? 'tsx' : 'ts';
+            }
+
+            // JavaScript / JSX
+            if (/\b(import|export|const|let|var|function|return|useState|useEffect|useRef|useContext|useReducer|console\.log|fetch\()\b|=>/.test(trimmed)) {
+                return /<[A-Za-z][A-Za-z0-9._-]*[\s/>]/.test(trimmed) ? 'jsx' : 'js';
+            }
+
+            return 'text';
+        }
+
+        function highlightJsTs(code, isJsx) {
+            var JS_CONTROL = /^(?:import|export|from|default|return|if|else|switch|case|break|continue|for|while|do|try|catch|finally|throw|await|yield|as|in|of)$/;
+            var JS_KEYWORD = /^(?:const|let|var|function|class|extends|implements|interface|type|enum|new|async|typeof|instanceof|void|delete|readonly|public|private|protected|static|true|false|null|undefined|this|super|NaN|Infinity|require|module)$/;
+            var JS_BUILTINS = /^(?:Promise|URL|Error|FormData|Set|Map|WeakMap|Date|Number|String|Boolean|Array|Object|JSON|Math|Intl|RegExp|URLSearchParams|AbortController|Symbol|BigInt|Response|Request|Headers|React|ReactNode|ChangeEvent|FormEvent|MouseEvent|KeyboardEvent|HTMLInputElement|HTMLFormElement|HTMLDivElement|HTMLButtonElement)$/;
+
+            var pattern = /(\/\*[\s\S]*?\*\/|\/\/[^\n]*)|(`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(<\/)([A-Za-z][A-Za-z0-9._-]*)(\s*>)|(<)([A-Za-z][A-Za-z0-9._-]*)(?=[\s/>])|(\/>|<>|<\/>)|(\.[a-zA-Z_$][\w$]*)(\s*\()?|(\b[a-zA-Z_$][\w$-]*)(?=\s*=[^=]|\s*:(?!:))|(\b[a-zA-Z_$][\w$]*)(\s*\()|(\b\d+(?:\.\d+)?\b)|(\b[a-zA-Z_$][\w$]*\b)/g;
+
+            var out = '';
+            var lastIdx = 0;
+            var m;
+
+            while ((m = pattern.exec(code)) !== null) {
+                if (m.index > lastIdx) {
+                    out += escapeHtml(code.slice(lastIdx, m.index));
+                }
+
+                if (m[1]) {
+                    out += '<span class="tok-comment">' + escapeHtml(m[1]) + '</span>';
+                } else if (m[2]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[2]) + '</span>';
+                } else if (m[3] && m[4]) {
+                    var closeCls = /^[A-Z]/.test(m[4]) ? 'tok-component' : 'tok-tag';
+                    out += '<span class="tok-punct">&lt;/</span><span class="' + closeCls + '">' + escapeHtml(m[4]) + '</span><span class="tok-punct">' + escapeHtml(m[5]) + '</span>';
+                } else if (m[6] && m[7] && (isJsx || /^[A-Z]/.test(m[7]))) {
+                    var openCls = /^[A-Z]/.test(m[7]) ? 'tok-component' : 'tok-tag';
+                    out += '<span class="tok-punct">&lt;</span><span class="' + openCls + '">' + escapeHtml(m[7]) + '</span>';
+                } else if (m[6] && m[7]) {
+                    out += escapeHtml(m[6] + m[7]);
+                } else if (m[8]) {
+                    out += '<span class="tok-punct">' + escapeHtml(m[8]) + '</span>';
+                } else if (m[9]) {
+                    var propName = m[9].slice(1);
+                    if (m[10]) {
+                        out += '.<span class="tok-function">' + escapeHtml(propName) + '</span>' + escapeHtml(m[10]);
+                    } else {
+                        out += '.<span class="tok-attr">' + escapeHtml(propName) + '</span>';
+                    }
+                } else if (m[11]) {
+                    if (JS_CONTROL.test(m[11])) {
+                        out += '<span class="tok-control">' + escapeHtml(m[11]) + '</span>';
+                    } else if (JS_KEYWORD.test(m[11])) {
+                        out += '<span class="tok-keyword">' + escapeHtml(m[11]) + '</span>';
+                    } else {
+                        out += '<span class="tok-attr">' + escapeHtml(m[11]) + '</span>';
+                    }
+                } else if (m[12]) {
+                    var fnName = m[12];
+                    var fnCls = JS_CONTROL.test(fnName) ? 'tok-control'
+                        : JS_KEYWORD.test(fnName) ? 'tok-keyword'
+                        : JS_BUILTINS.test(fnName) ? 'tok-type'
+                        : 'tok-function';
+                    out += '<span class="' + fnCls + '">' + escapeHtml(fnName) + '</span>' + escapeHtml(m[13]);
+                } else if (m[14]) {
+                    out += '<span class="tok-number">' + escapeHtml(m[14]) + '</span>';
+                } else if (m[15]) {
+                    var word = m[15];
+                    if (JS_CONTROL.test(word)) {
+                        out += '<span class="tok-control">' + escapeHtml(word) + '</span>';
+                    } else if (JS_KEYWORD.test(word)) {
+                        out += '<span class="tok-keyword">' + escapeHtml(word) + '</span>';
+                    } else if (/^[A-Z][A-Z0-9_]{2,}$/.test(word)) {
+                        out += '<span class="tok-var">' + escapeHtml(word) + '</span>';
+                    } else if (JS_BUILTINS.test(word) || /^[A-Z][a-zA-Z0-9_]*$/.test(word)) {
+                        out += '<span class="tok-type">' + escapeHtml(word) + '</span>';
+                    } else {
+                        out += escapeHtml(word);
+                    }
+                }
+
+                lastIdx = pattern.lastIndex;
+            }
+
+            if (lastIdx < code.length) {
+                out += escapeHtml(code.slice(lastIdx));
+            }
+            return out;
+        }
+
+        function highlightPython(code) {
+            var PY_CONTROL = /^(?:import|from|as|return|if|elif|else|for|while|break|continue|try|except|finally|raise|with|yield|pass|await|assert|del|match|case)$/;
+            var PY_KEYWORD = /^(?:def|class|lambda|async|True|False|None|and|or|not|in|is|global|nonlocal|self|cls)$/;
+            var PY_TYPES = /^(?:str|int|float|bool|dict|list|tuple|set|frozenset|bytes|object|type|Optional|List|Dict|Tuple|Set|Any|Union|Callable|Sequence|Iterable|Decimal|UUID|datetime|date|timedelta)$/;
+
+            var pattern = /("""[\s\S]*?"""|'''[\s\S]*?''')|(#[^\n]*)|([fFrRbBuU]{0,2}"(?:\\.|[^"\\])*"|[fFrRbBuU]{0,2}'(?:\\.|[^'\\])*')|(@[A-Za-z_][\w.]*)|(\b[a-zA-Z_]\w*)(\s*\()|(\b\d+(?:\.\d+)?\b)|(\b[a-zA-Z_]\w*\b)/g;
+
+            var out = '';
+            var lastIdx = 0;
+            var m;
+
+            while ((m = pattern.exec(code)) !== null) {
+                if (m.index > lastIdx) {
+                    out += escapeHtml(code.slice(lastIdx, m.index));
+                }
+
+                if (m[1]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[1]) + '</span>';
+                } else if (m[2]) {
+                    out += '<span class="tok-comment">' + escapeHtml(m[2]) + '</span>';
+                } else if (m[3]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[3]) + '</span>';
+                } else if (m[4]) {
+                    out += '<span class="tok-function">' + escapeHtml(m[4]) + '</span>';
+                } else if (m[5]) {
+                    var fn = m[5];
+                    var cls = PY_CONTROL.test(fn) ? 'tok-control'
+                        : PY_KEYWORD.test(fn) ? 'tok-keyword'
+                        : (PY_TYPES.test(fn) || /^[A-Z]/.test(fn)) ? 'tok-type'
+                        : 'tok-function';
+                    out += '<span class="' + cls + '">' + escapeHtml(fn) + '</span>' + escapeHtml(m[6]);
+                } else if (m[7]) {
+                    out += '<span class="tok-number">' + escapeHtml(m[7]) + '</span>';
+                } else if (m[8]) {
+                    var w = m[8];
+                    if (PY_CONTROL.test(w)) {
+                        out += '<span class="tok-control">' + escapeHtml(w) + '</span>';
+                    } else if (PY_KEYWORD.test(w)) {
+                        out += '<span class="tok-keyword">' + escapeHtml(w) + '</span>';
+                    } else if (/^[A-Z][A-Z0-9_]{2,}$/.test(w)) {
+                        out += '<span class="tok-var">' + escapeHtml(w) + '</span>';
+                    } else if (PY_TYPES.test(w) || /^[A-Z][a-zA-Z0-9_]*$/.test(w)) {
+                        out += '<span class="tok-type">' + escapeHtml(w) + '</span>';
+                    } else {
+                        out += escapeHtml(w);
+                    }
+                }
+
+                lastIdx = pattern.lastIndex;
+            }
+
+            if (lastIdx < code.length) {
+                out += escapeHtml(code.slice(lastIdx));
+            }
+            return out;
+        }
+
+        function highlightCss(code) {
+            var pattern = /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(@[a-z-]+)|([{}])|([a-zA-Z-]+)(\s*:)|(#[0-9a-fA-F]{3,8}\b)|(\b\d+(?:\.\d+)?(?:px|rem|em|vh|vw|%|s|ms|deg|fr)?\b)|([a-zA-Z-]+)(?=\s*\()/g;
+            var out = '';
+            var lastIdx = 0;
+            var depth = 0;
+            var m;
+
+            while ((m = pattern.exec(code)) !== null) {
+                if (m.index > lastIdx) {
+                    var between = code.slice(lastIdx, m.index);
+                    if (depth === 0 && between.trim() !== '') {
+                        out += '<span class="tok-selector">' + escapeHtml(between) + '</span>';
+                    } else {
+                        out += escapeHtml(between);
+                    }
+                }
+
+                if (m[1]) {
+                    out += '<span class="tok-comment">' + escapeHtml(m[1]) + '</span>';
+                } else if (m[2]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[2]) + '</span>';
+                } else if (m[3]) {
+                    out += '<span class="tok-control">' + escapeHtml(m[3]) + '</span>';
+                } else if (m[4]) {
+                    if (m[4] === '{') depth += 1;
+                    else depth = Math.max(0, depth - 1);
+                    out += '<span class="tok-punct">' + escapeHtml(m[4]) + '</span>';
+                } else if (m[5] && depth > 0) {
+                    out += '<span class="tok-attr">' + escapeHtml(m[5]) + '</span>' + escapeHtml(m[6]);
+                } else if (m[5]) {
+                    out += '<span class="tok-selector">' + escapeHtml(m[5] + m[6]) + '</span>';
+                } else if (m[7]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[7]) + '</span>';
+                } else if (m[8]) {
+                    out += '<span class="tok-number">' + escapeHtml(m[8]) + '</span>';
+                } else if (m[9]) {
+                    out += '<span class="tok-function">' + escapeHtml(m[9]) + '</span>';
+                }
+
+                lastIdx = pattern.lastIndex;
+            }
+
+            if (lastIdx < code.length) {
+                out += escapeHtml(code.slice(lastIdx));
+            }
+            return out;
+        }
+
+        function highlightHtml(code) {
+            var pattern = /(<!--[\s\S]*?-->)|(<\/?)([a-zA-Z0-9-]+)([\s\S]*?)(\/?>)/g;
+            var attrPattern = /(\s+)([a-zA-Z0-9_:@-]+)(=)("[^"]*"|'[^']*')|(\s+)([a-zA-Z0-9_:@-]+)/g;
+            var out = '';
+            var lastIdx = 0;
+            var m;
+
+            while ((m = pattern.exec(code)) !== null) {
+                if (m.index > lastIdx) {
+                    out += escapeHtml(code.slice(lastIdx, m.index));
+                }
+
+                if (m[1]) {
+                    out += '<span class="tok-comment">' + escapeHtml(m[1]) + '</span>';
+                } else {
+                    var attrsHtml = '';
+                    var attrsRaw = m[4] || '';
+                    var aLast = 0;
+                    var am;
+                    attrPattern.lastIndex = 0;
+                    while ((am = attrPattern.exec(attrsRaw)) !== null) {
+                        if (am.index > aLast) {
+                            attrsHtml += escapeHtml(attrsRaw.slice(aLast, am.index));
+                        }
+                        if (am[2]) {
+                            attrsHtml += escapeHtml(am[1]) +
+                                '<span class="tok-attr">' + escapeHtml(am[2]) + '</span>' +
+                                '<span class="tok-punct">=</span>' +
+                                '<span class="tok-string">' + escapeHtml(am[4]) + '</span>';
+                        } else if (am[6]) {
+                            attrsHtml += escapeHtml(am[5]) + '<span class="tok-attr">' + escapeHtml(am[6]) + '</span>';
+                        }
+                        aLast = attrPattern.lastIndex;
+                    }
+                    if (aLast < attrsRaw.length) {
+                        attrsHtml += escapeHtml(attrsRaw.slice(aLast));
+                    }
+
+                    out += '<span class="tok-punct">' + escapeHtml(m[2]) + '</span>' +
+                        '<span class="tok-tag">' + escapeHtml(m[3]) + '</span>' +
+                        attrsHtml +
+                        '<span class="tok-punct">' + escapeHtml(m[5]) + '</span>';
+                }
+
+                lastIdx = pattern.lastIndex;
+            }
+
+            if (lastIdx < code.length) {
+                out += escapeHtml(code.slice(lastIdx));
+            }
+            return out;
+        }
+
+        function highlightJson(code) {
+            var pattern = /(\/\/[^\n]*)|("(?:\\.|[^"\\])*")(\s*:)|("(?:\\.|[^"\\])*")|(\b(?:true|false|null)\b)|(-?\b\d+(?:\.\d+)?\b)/g;
+            var out = '';
+            var lastIdx = 0;
+            var m;
+
+            while ((m = pattern.exec(code)) !== null) {
+                if (m.index > lastIdx) out += escapeHtml(code.slice(lastIdx, m.index));
+                if (m[1]) {
+                    out += '<span class="tok-comment">' + escapeHtml(m[1]) + '</span>';
+                } else if (m[2]) {
+                    out += '<span class="tok-attr">' + escapeHtml(m[2]) + '</span>' + escapeHtml(m[3]);
+                } else if (m[4]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[4]) + '</span>';
+                } else if (m[5]) {
+                    out += '<span class="tok-keyword">' + escapeHtml(m[5]) + '</span>';
+                } else if (m[6]) {
+                    out += '<span class="tok-number">' + escapeHtml(m[6]) + '</span>';
+                }
+                lastIdx = pattern.lastIndex;
+            }
+
+            if (lastIdx < code.length) out += escapeHtml(code.slice(lastIdx));
+            return out;
+        }
+
+        function highlightYaml(code) {
+            return code.split('\n').map(function (line) {
+                if (/^\s*#/.test(line)) {
+                    return '<span class="tok-comment">' + escapeHtml(line) + '</span>';
+                }
+                var kv = line.match(/^(\s*(?:-\s+)?)([a-zA-Z0-9_.-]+)(:)(.*)$/);
+                if (kv) {
+                    var val = kv[4];
+                    var valPat = /(#[^\n]*)|(\$\{\{[^}]*\}\})|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(\b(?:true|false|null)\b)|(\b\d+(?:\.\d+)?\b)/g;
+                    var vOut = '';
+                    var vLast = 0;
+                    var vm;
+                    while ((vm = valPat.exec(val)) !== null) {
+                        if (vm.index > vLast) vOut += escapeHtml(val.slice(vLast, vm.index));
+                        if (vm[1]) vOut += '<span class="tok-comment">' + escapeHtml(vm[1]) + '</span>';
+                        else if (vm[2]) vOut += '<span class="tok-var">' + escapeHtml(vm[2]) + '</span>';
+                        else if (vm[3]) vOut += '<span class="tok-string">' + escapeHtml(vm[3]) + '</span>';
+                        else if (vm[4]) vOut += '<span class="tok-keyword">' + escapeHtml(vm[4]) + '</span>';
+                        else if (vm[5]) vOut += '<span class="tok-number">' + escapeHtml(vm[5]) + '</span>';
+                        vLast = valPat.lastIndex;
+                    }
+                    if (vLast < val.length) vOut += escapeHtml(val.slice(vLast));
+                    return escapeHtml(kv[1]) +
+                        '<span class="tok-attr">' + escapeHtml(kv[2]) + '</span>' +
+                        '<span class="tok-punct">:</span>' +
+                        vOut;
+                }
+                return escapeHtml(line);
+            }).join('\n');
+        }
+
+        function highlightBash(code) {
+            return code.split('\n').map(function (line) {
+                if (/^\s*#/.test(line)) {
+                    return '<span class="tok-comment">' + escapeHtml(line) + '</span>';
+                }
+                var envMatch = line.match(/^(\s*)([A-Z][A-Z0-9_]*)(=)(.*)$/);
+                if (envMatch) {
+                    return escapeHtml(envMatch[1]) +
+                        '<span class="tok-var">' + escapeHtml(envMatch[2]) + '</span>' +
+                        '<span class="tok-punct">=</span>' +
+                        '<span class="tok-string">' + escapeHtml(envMatch[4]) + '</span>';
+                }
+                var pattern = /(\s#[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(\$\{?[A-Za-z_]\w*\}?)|(\s--?[a-zA-Z0-9-]+)|(^[\s]*(?:\$\s+)?[a-zA-Z0-9_./-]+)/g;
+                var out = '';
+                var lastIdx = 0;
+                var m;
+                while ((m = pattern.exec(line)) !== null) {
+                    if (m.index > lastIdx) out += escapeHtml(line.slice(lastIdx, m.index));
+                    if (m[1]) {
+                        out += '<span class="tok-comment">' + escapeHtml(m[1]) + '</span>';
+                    } else if (m[2]) {
+                        out += '<span class="tok-string">' + escapeHtml(m[2]) + '</span>';
+                    } else if (m[3]) {
+                        out += '<span class="tok-var">' + escapeHtml(m[3]) + '</span>';
+                    } else if (m[4]) {
+                        out += '<span class="tok-attr">' + escapeHtml(m[4]) + '</span>';
+                    } else if (m[5]) {
+                        out += '<span class="tok-cmd">' + escapeHtml(m[5]) + '</span>';
+                    }
+                    lastIdx = pattern.lastIndex;
+                }
+                if (lastIdx < line.length) out += escapeHtml(line.slice(lastIdx));
+                return out;
+            }).join('\n');
+        }
+
+        function highlightSql(code) {
+            var SQL_KW = /^(?:SELECT|FROM|WHERE|JOIN|LEFT|RIGHT|INNER|OUTER|FULL|CROSS|ON|AS|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|ALTER|DROP|TABLE|INDEX|VIEW|PRIMARY|KEY|FOREIGN|REFERENCES|NOT|NULL|DEFAULT|UNIQUE|CHECK|CONSTRAINT|ORDER|BY|GROUP|HAVING|LIMIT|OFFSET|AND|OR|IN|IS|EXISTS|EXPLAIN|ANALYZE|BEGIN|COMMIT|ROLLBACK|FOR|SKIP|LOCKED|CONCURRENTLY|USING|GIN|BTREE|DESC|ASC|DISTINCT|CASE|WHEN|THEN|ELSE|END|RETURNING|WITH|UNION|ALL|TRUE|FALSE)$/i;
+            var pattern = /(--[^\n]*|\/\*[\s\S]*?\*\/)|('(?:''|[^'])*')|(\b\d+(?:\.\d+)?\b)|(\b[a-zA-Z_]\w*\b)/g;
+            var out = '';
+            var lastIdx = 0;
+            var m;
+
+            while ((m = pattern.exec(code)) !== null) {
+                if (m.index > lastIdx) out += escapeHtml(code.slice(lastIdx, m.index));
+                if (m[1]) {
+                    out += '<span class="tok-comment">' + escapeHtml(m[1]) + '</span>';
+                } else if (m[2]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[2]) + '</span>';
+                } else if (m[3]) {
+                    out += '<span class="tok-number">' + escapeHtml(m[3]) + '</span>';
+                } else if (m[4]) {
+                    if (SQL_KW.test(m[4])) {
+                        out += '<span class="tok-keyword">' + escapeHtml(m[4]) + '</span>';
+                    } else {
+                        out += escapeHtml(m[4]);
+                    }
+                }
+                lastIdx = pattern.lastIndex;
+            }
+
+            if (lastIdx < code.length) out += escapeHtml(code.slice(lastIdx));
+            return out;
+        }
+
+        function highlightText(code) {
+            var pattern = /(\s+#[^\n]*|\s+\/\/[^\n]*)|([┌┐└┘├┤┬┴┼│─═║╔╗╚╝◄►▼▲→←↔]+)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')/g;
+            var out = '';
+            var lastIdx = 0;
+            var m;
+
+            while ((m = pattern.exec(code)) !== null) {
+                if (m.index > lastIdx) out += escapeHtml(code.slice(lastIdx, m.index));
+                if (m[1]) {
+                    out += '<span class="tok-comment">' + escapeHtml(m[1]) + '</span>';
+                } else if (m[2]) {
+                    out += '<span class="tok-box">' + escapeHtml(m[2]) + '</span>';
+                } else if (m[3]) {
+                    out += '<span class="tok-string">' + escapeHtml(m[3]) + '</span>';
+                }
+                lastIdx = pattern.lastIndex;
+            }
+
+            if (lastIdx < code.length) out += escapeHtml(code.slice(lastIdx));
+            return out;
+        }
+
+        function highlightCode(rawCode, lang) {
+            if (lang === 'jsx' || lang === 'tsx') return highlightJsTs(rawCode, true);
+            if (lang === 'js' || lang === 'ts') return highlightJsTs(rawCode, false);
+            if (lang === 'python') return highlightPython(rawCode);
+            if (lang === 'css') return highlightCss(rawCode);
+            if (lang === 'html') return highlightHtml(rawCode);
+            if (lang === 'json') return highlightJson(rawCode);
+            if (lang === 'yaml') return highlightYaml(rawCode);
+            if (lang === 'bash') return highlightBash(rawCode);
+            if (lang === 'sql') return highlightSql(rawCode);
+            return highlightText(rawCode);
+        }
+
+        function copyTextToClipboard(text) {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                return navigator.clipboard.writeText(text).catch(function () {
+                    return fallbackCopyText(text);
+                });
+            }
+            return fallbackCopyText(text);
+        }
+
+        function fallbackCopyText(text) {
+            return new Promise(function (resolve) {
+                var ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); } catch (e) {}
+                document.body.removeChild(ta);
+                resolve();
+            });
+        }
+
+        function enhanceCodeBlocks(container) {
+            if (!container) return;
+            var pres = container.querySelectorAll('pre');
+            pres.forEach(function (pre) {
+                if (pre.closest('.vscode-block')) return;
+                var codeEl = pre.querySelector('code');
+                if (!codeEl) return;
+
+                var rawCode = codeEl.textContent.replace(/\r\n/g, '\n').replace(/\n$/, '');
+                var fileName = extractFileName(rawCode);
+                var lang = detectLanguage(codeEl, rawCode, fileName);
+                var langLabel = LANG_LABELS[lang] || lang.toUpperCase();
+                var tabTitle = fileName || langLabel;
+
+                codeEl.innerHTML = highlightCode(rawCode, lang);
+
+                var lines = rawCode.split('\n');
+                var isAsciiDiagram = /[┌┐└┘├┤│─═╔╗╚╝]/.test(rawCode) || pre.classList.contains('code-diagram');
+                var showGutter = lines.length >= 2 && !isAsciiDiagram;
+
+                var wrapper = document.createElement('div');
+                wrapper.className = 'vscode-block';
+                wrapper.setAttribute('data-lang', lang);
+
+                var header = document.createElement('div');
+                header.className = 'vscode-header';
+
+                var headerLeft = document.createElement('div');
+                headerLeft.className = 'vscode-header-left';
+                headerLeft.innerHTML =
+                    '<span class="vscode-dots" aria-hidden="true"><i></i><i></i><i></i></span>' +
+                    '<span class="vscode-tab" title="' + escapeHtml(tabTitle) + '">' +
+                        '<span class="vscode-tab-dot"></span>' +
+                        '<span>' + escapeHtml(tabTitle) + '</span>' +
+                    '</span>';
+
+                var headerRight = document.createElement('div');
+                headerRight.className = 'vscode-header-right';
+
+                if (fileName) {
+                    var badge = document.createElement('span');
+                    badge.className = 'vscode-lang-badge';
+                    badge.textContent = langLabel;
+                    headerRight.appendChild(badge);
+                }
+
+                var copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'vscode-copy-btn';
+                copyBtn.setAttribute('aria-label', 'Copiar código');
+                var copyIconSvg = '<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+                var checkIconSvg = '<svg viewBox="0 0 24 24" width="13" height="13" stroke="currentColor" stroke-width="2.5" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+                copyBtn.innerHTML = copyIconSvg + '<span>Copiar</span>';
+
+                copyBtn.addEventListener('click', function () {
+                    copyTextToClipboard(rawCode).then(function () {
+                        copyBtn.classList.add('copied');
+                        copyBtn.innerHTML = checkIconSvg + '<span>Copiado!</span>';
+                        setTimeout(function () {
+                            copyBtn.classList.remove('copied');
+                            copyBtn.innerHTML = copyIconSvg + '<span>Copiar</span>';
+                        }, 1800);
+                    });
+                });
+
+                headerRight.appendChild(copyBtn);
+                header.appendChild(headerLeft);
+                header.appendChild(headerRight);
+
+                var body = document.createElement('div');
+                body.className = 'vscode-body';
+
+                if (showGutter) {
+                    var gutter = document.createElement('div');
+                    gutter.className = 'vscode-gutter';
+                    gutter.setAttribute('aria-hidden', 'true');
+                    var gutterHtml = '';
+                    for (var i = 1; i <= lines.length; i++) {
+                        gutterHtml += '<span>' + i + '</span>';
+                    }
+                    gutter.innerHTML = gutterHtml;
+                    body.appendChild(gutter);
+                }
+
+                pre.parentNode.insertBefore(wrapper, pre);
+                body.appendChild(pre);
+                wrapper.appendChild(header);
+                wrapper.appendChild(body);
+            });
+        }
+
+        /**
          * Carrega e exibe um módulo específico na área principal
          */
         function loadModule(moduleId, targetAnchor, updateUrl) {
@@ -386,6 +1041,7 @@
                 currentModuleId = moduleId;
                 moduleContainer.innerHTML = html + buildFooterNavigation(moduleId);
                 resolvePortalImages(moduleContainer);
+                enhanceCodeBlocks(moduleContainer);
                 updateSidebarHighlight(moduleId, targetAnchor);
 
                 // Eventos dos botões de rodapé (Anterior / Próximo)
